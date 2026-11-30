@@ -13580,33 +13580,113 @@ tr.row-revoked td strong {
     zoom: 1 !important;
   }
 
-  .app-shell,
+  /* Critical: remove filter on .app-shell and contain:layout on .main-area so position:fixed bars pin to the real phone viewport */
+  .app-shell {
+    filter: none !important;
+    min-height: 100dvh;
+  }
+
+  .main-area {
+    contain: none !important;
+    padding-top: 0 !important;
+  }
+
   .auth-gate {
     min-height: 100dvh;
   }
 
-  /* Safe-area notch support for iPhone Home Screen PWA */
-  .topbar {
-    padding-top: env(safe-area-inset-top, 0px);
-    padding-left: max(10px, env(safe-area-inset-left, 0px));
-    padding-right: max(10px, env(safe-area-inset-right, 0px));
-    gap: 6px;
+  /* Auth Gate: restore icon padding so user/key icons NEVER overlap placeholder text */
+  .auth-card-panel {
+    padding: 18px 14px !important;
   }
 
-  /* Apple HIG >= 40-44px comfortable touch targets */
+  .auth-card-inner {
+    padding: 20px 16px !important;
+    border-radius: 16px !important;
+  }
+
+  .auth-form-modern .input-wrap input,
+  .auth-form-modern .input-wrap select {
+    padding: 11px 42px 11px 40px !important;
+    min-height: 46px !important;
+    border-radius: 10px !important;
+  }
+
+  .auth-form-modern .input-icon {
+    left: 13px !important;
+    pointer-events: none;
+  }
+
+  .auth-form-modern .form-group label {
+    font-size: 12px !important;
+    margin-bottom: 5px !important;
+  }
+
+  /* Search box: always keep left gutter for magnifying glass icon */
+  .search-box {
+    position: relative;
+    flex: 1 1 auto !important;
+    min-width: 0 !important;
+  }
+
+  .search-box input {
+    padding: 9px 12px 9px 36px !important;
+    min-height: 42px !important;
+    width: 100% !important;
+  }
+
+  .search-box:before {
+    left: 12px !important;
+    pointer-events: none;
+  }
+
+  /* Safe-area notch support & decluttered mobile topbar */
+  .topbar {
+    position: sticky !important;
+    top: 0 !important;
+    z-index: 44 !important;
+    padding-top: max(6px, env(safe-area-inset-top, 0px)) !important;
+    padding-left: max(10px, env(safe-area-inset-left, 0px)) !important;
+    padding-right: max(10px, env(safe-area-inset-right, 0px)) !important;
+    gap: 6px !important;
+  }
+
+  /* Hide redundant Back button on mobile (phones have bottom nav + native swipe back) */
+  .topbar #back-button {
+    display: none !important;
+  }
+
+  .topbar-actions {
+    gap: 5px !important;
+  }
+
   .topbar .icon-button,
   .sidebar-toggle {
-    min-width: 38px;
-    min-height: 38px;
+    min-width: 36px !important;
+    min-height: 36px !important;
+    width: 36px !important;
+    height: 36px !important;
+  }
+
+  .topbar .lang-toggle-btn {
+    width: auto !important;
+    min-width: 36px !important;
+    padding: 0 7px !important;
+  }
+
+  .topbar .topbar-avatar {
+    width: 34px !important;
+    height: 34px !important;
+    min-width: 34px !important;
   }
 
   .button {
     min-height: 40px;
-    padding: 9px 13px;
+    padding: 8px 12px;
   }
 
   .button.small {
-    min-height: 34px;
+    min-height: 36px;
     padding: 6px 10px;
   }
 
@@ -13633,25 +13713,28 @@ tr.row-revoked td strong {
   #modal-content {
     width: 100% !important;
     max-width: 100% !important;
-    padding: 14px !important;
+    padding: 16px !important;
     border-radius: 16px !important;
   }
 
-  /* Page spacing & reserve room above fixed bottom nav + compact footer */
+  /* Page spacing & reserve clean room above the single fixed Mobile Bottom Nav */
   .page-wrap {
-    padding: 12px 12px calc(134px + env(safe-area-inset-bottom, 0px)) !important;
+    padding: 12px 12px 18px !important;
   }
 
-  /* Lift footer cleanly above mobile bottom quick-nav bar */
+  /* Make desktop footer bar a clean inline card at the bottom of scroll (avoids double fixed bottom bars!) */
   .app-footer-bar {
-    bottom: calc(58px + env(safe-area-inset-bottom, 0px)) !important;
-    padding: 6px 10px !important;
+    position: static !important;
+    margin: 4px 12px calc(76px + env(safe-area-inset-bottom, 0px)) !important;
+    padding: 8px 10px !important;
+    border-radius: 12px !important;
+    border: 1px solid var(--line, #cbd8e6) !important;
+    box-shadow: 0 2px 10px rgba(10, 30, 54, 0.05) !important;
     gap: 6px !important;
-    z-index: 41;
   }
 
   .app-footer-bar .footer-status-tag {
-    display: none;
+    display: none !important;
   }
 
   .footer-actions-cluster {
@@ -13663,31 +13746,33 @@ tr.row-revoked td strong {
   .footer-action-button {
     flex: 1 1 0;
     justify-content: center;
-    padding: 5px 6px !important;
+    padding: 6px 6px !important;
     font-size: 11px !important;
-    min-height: 32px;
+    min-height: 34px;
   }
 
-  /* Fixed One-Thumb Mobile Bottom Navigation Bar */
+  /* Fixed Native-Feel One-Thumb Mobile Bottom Navigation Bar */
   .mobile-bottom-nav {
-    position: fixed;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    z-index: 45;
-    display: grid;
-    grid-template-columns: repeat(5, 1fr);
+    position: fixed !important;
+    left: 0 !important;
+    right: 0 !important;
+    bottom: 0 !important;
+    z-index: 46 !important;
+    display: grid !important;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
     align-items: center;
-    background: var(--white, #ffffff);
+    background: rgba(255, 255, 255, 0.96);
+    -webkit-backdrop-filter: blur(14px);
+    backdrop-filter: blur(14px);
     border-top: 1px solid var(--line, #cbd8e6);
-    padding: 4px 4px calc(6px + env(safe-area-inset-bottom, 0px));
-    box-shadow: 0 -6px 20px rgba(10, 30, 54, 0.08);
+    padding: 4px 6px calc(6px + env(safe-area-inset-bottom, 0px));
+    box-shadow: 0 -6px 22px rgba(10, 30, 54, 0.1);
   }
 
   :root[data-theme="dark"] .mobile-bottom-nav {
-    background: #141a1e;
+    background: rgba(20, 26, 30, 0.96);
     border-top-color: #2b3942;
-    box-shadow: 0 -6px 20px rgba(0, 0, 0, 0.4);
+    box-shadow: 0 -6px 22px rgba(0, 0, 0, 0.45);
   }
 
   .mob-nav-btn {
@@ -13716,16 +13801,37 @@ tr.row-revoked td strong {
 
   .mob-nav-btn.active {
     color: var(--brand-secondary, #ff6a00);
-    background: var(--brand-secondary-soft, rgba(255, 106, 0, 0.12));
+    background: var(--brand-secondary-soft, rgba(255, 106, 0, 0.13));
   }
 
-  /* Crisp 2-Column Mobile KPIs & Home Action Cards */
+  /* Crisp 2x2 KPI Summary Strips across Sales, Products, Inventory, Purchases, Expenses */
   .summary-strip,
   .hub-finance-cards-grid {
+    display: grid !important;
     grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
     gap: 8px !important;
   }
 
+  .summary-mini {
+    padding: 10px 12px !important;
+    margin: 0 !important;
+    min-width: 0 !important;
+  }
+
+  .summary-mini small {
+    font-size: 10px !important;
+    line-height: 1.25 !important;
+  }
+
+  .summary-mini strong {
+    font-size: 15px !important;
+    line-height: 1.25 !important;
+    margin-top: 2px;
+    display: block;
+    word-break: break-word;
+  }
+
+  /* Home Hub 2-column grid + full-width orphan last card */
   .hub-actions-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
     gap: 10px !important;
@@ -13736,36 +13842,161 @@ tr.row-revoked td strong {
     min-height: 92px;
   }
 
-  /* Cleanly stacked mobile toolbars, filters & price list controls */
+  .hub-actions-grid > .hub-action-box:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+
+  /* Compact Heading & 2-Column Action Buttons */
   .page-heading {
     flex-direction: column;
     align-items: flex-start;
     gap: 10px;
+    margin-bottom: 12px !important;
   }
 
   .heading-actions {
-    width: 100%;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
+    width: 100% !important;
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 6px !important;
   }
 
-  .toolbar,
-  .toolbar-left,
-  .toolbar-right,
-  .filter-bar-inner,
+  .heading-actions > .button,
+  .heading-actions > .status-pill {
+    width: 100% !important;
+    justify-content: center !important;
+    font-size: 11.5px !important;
+    padding: 7px 8px !important;
+    min-height: 36px !important;
+  }
+
+  .heading-actions > .button.primary:last-child,
+  .heading-actions > .button:only-child {
+    grid-column: 1 / -1 !important;
+    min-height: 42px !important;
+    font-size: 12.5px !important;
+  }
+
+  /* When a page has exactly 2 header buttons (e.g. Sales: POS + New Order), keep them balanced 50/50 side-by-side */
+  .heading-actions:has(> :nth-child(2):last-child) > .button.primary:last-child {
+    grid-column: auto !important;
+    min-height: 40px !important;
+  }
+
+  /* Compact 2-Column Filter Bar (cuts Sales/Purchases/Expenses filter height in half!) */
+  .filter-bar {
+    padding: 10px !important;
+    margin-bottom: 10px !important;
+  }
+
+  .filter-bar-inner {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 8px !important;
+    align-items: end !important;
+  }
+
+  .filter-bar-inner .filter-label,
+  .filter-bar-inner .date-filter {
+    width: 100% !important;
+    min-width: 0 !important;
+  }
+
+  .filter-bar-inner .date-filter > summary {
+    width: 100% !important;
+    justify-content: center;
+    min-height: 40px;
+    display: flex;
+    align-items: center;
+  }
+
+  .filter-bar-inner [data-action^="clear-"] {
+    grid-column: 1 / -1 !important;
+  }
+
+  /* Inline Search + Scan button on POS and Products (no giant full-width Scan button!) */
+  .toolbar {
+    flex-direction: column !important;
+    align-items: stretch !important;
+    gap: 8px !important;
+    padding: 10px !important;
+  }
+
+  .toolbar-left {
+    display: flex !important;
+    flex-direction: row !important;
+    flex-wrap: wrap !important;
+    align-items: center !important;
+    gap: 6px !important;
+    width: 100% !important;
+  }
+
+  .toolbar-left > .search-box {
+    flex: 1 1 62% !important;
+    width: auto !important;
+  }
+
+  .toolbar-left > [data-action="open-barcode-scanner"] {
+    flex: 0 0 auto !important;
+    width: auto !important;
+    min-height: 42px !important;
+    padding: 0 12px !important;
+    white-space: nowrap;
+  }
+
+  .toolbar-left > .select-control {
+    flex: 1 1 100% !important;
+    width: 100% !important;
+  }
+
+  .toolbar-right {
+    width: 100% !important;
+    display: flex !important;
+    justify-content: space-between !important;
+    align-items: center !important;
+    gap: 8px !important;
+  }
+
+  /* Sleek Compact 2x2 Table Power Bar (Sort + Group on row 1, Columns + Print on row 2) */
+  .table-power-bar {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 6px !important;
+    padding: 8px 10px !important;
+  }
+
+  .table-power-left,
+  .table-power-right {
+    display: contents !important;
+  }
+
+  .table-power-group {
+    width: 100% !important;
+    min-width: 0 !important;
+  }
+
+  .table-power-select {
+    width: 100% !important;
+    max-width: 100% !important;
+    font-size: 13px !important;
+    padding: 6px 8px !important;
+    min-height: 36px !important;
+  }
+
+  .table-power-bar .button {
+    width: 100% !important;
+    justify-content: center !important;
+    min-height: 34px !important;
+    padding: 5px 8px !important;
+    font-size: 11px !important;
+  }
+
+  /* Cleanly stacked forms & Price List Builder controls */
   .pricelist-download-bar,
   .pricelist-sample-bar {
     flex-direction: column;
     align-items: stretch !important;
     gap: 8px;
-  }
-
-  .search-box,
-  .search-box input,
-  .select-control {
-    width: 100% !important;
-    max-width: 100% !important;
   }
 
   .form-grid,
@@ -13774,33 +14005,50 @@ tr.row-revoked td strong {
     grid-template-columns: 1fr !important;
   }
 
-  /* Sticky Mobile POS Floating Cart Bar */
+  /* Clean mobile report tabs without thick grey browser scrollbar */
+  .report-tabs {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+    padding-bottom: 2px !important;
+  }
+
+  .report-tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  /* True Fixed Floating POS Checkout Bar (pins cleanly above Bottom Nav, never covers product cards!) */
+  .pos-layout {
+    padding-bottom: 72px;
+  }
+
   .mobile-pos-cart-bar {
-    position: sticky;
-    bottom: calc(108px + env(safe-area-inset-bottom, 0px));
-    z-index: 35;
-    display: flex;
+    position: fixed !important;
+    left: 12px !important;
+    right: 12px !important;
+    bottom: calc(64px + env(safe-area-inset-bottom, 0px)) !important;
+    z-index: 44 !important;
+    display: flex !important;
     align-items: center;
     justify-content: space-between;
     gap: 10px;
-    margin-top: 12px;
+    margin: 0 !important;
     padding: 10px 14px;
     border-radius: 14px;
     background: var(--brand-primary, #0a1e36);
     color: #ffffff;
-    box-shadow: 0 10px 26px rgba(10, 30, 54, 0.3);
-    border: 1px solid rgba(255, 255, 255, 0.14);
+    box-shadow: 0 10px 28px rgba(10, 30, 54, 0.35);
+    border: 1px solid rgba(255, 255, 255, 0.16);
   }
 
   .mobile-pos-cart-bar strong {
     display: block;
-    font-size: 14px;
+    font-size: 15px;
     color: #ffffff;
   }
 
   .mobile-pos-cart-bar small {
     display: block;
     font-size: 11px;
-    color: rgba(255, 255, 255, 0.8);
+    color: rgba(255, 255, 255, 0.82);
   }
 }
