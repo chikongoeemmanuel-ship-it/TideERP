@@ -13,6 +13,21 @@ function safeSessionGet(key) { try { return sessionStorage.getItem(key); } catch
 function safeSessionSet(key, value) { try { sessionStorage.setItem(key, value); } catch { } }
 function safeSessionRemove(key) { try { sessionStorage.removeItem(key); } catch { } }
 
+function getSavedAuthSession() {
+  const raw = safeSessionGet(AUTH_SESSION_KEY) || safeStorageGet(AUTH_SESSION_KEY);
+  if (!raw) return null;
+  try { return JSON.parse(raw); } catch { return null; }
+}
+function setSavedAuthSession(payload) {
+  const serialized = JSON.stringify(payload);
+  safeSessionSet(AUTH_SESSION_KEY, serialized);
+  safeStorageSet(AUTH_SESSION_KEY, serialized);
+}
+function clearSavedAuthSession() {
+  safeSessionRemove(AUTH_SESSION_KEY);
+  safeStorageRemove(AUTH_SESSION_KEY);
+}
+
 const initialState = {
   version: 3,
   companyName: 'My Company',
@@ -1184,11 +1199,11 @@ async function handleRegister(form) {
     }
 
     // 4. Auto-login into the brand-new blank company workspace
-    safeSessionSet(AUTH_SESSION_KEY, JSON.stringify({
+    setSavedAuthSession({
       id: adminUser.id,
       passwordHash: adminUser.passwordHash,
       workspaceId: newWorkspaceId
-    }));
+    });
     recordActivity('Company workspace registered', `${companyName} by ${fullName}`);
     saveState();
 
@@ -1220,13 +1235,17 @@ async function handleLogin(form) {
   const password = form.elements['login-password'].value;
   const currentWsId = typeof getActiveWorkspaceId === 'function' ? getActiveWorkspaceId() : 'ws_primary';
 
-  // 1. Check global multi-tenant account directory first so any user can sign into
-  //    their exact isolated company workspace from ANY device (PC or Phone)
+  // 1. Check global multi-tenant account directory first (only when online) so any user can sign into
+  //    their exact isolated company workspace from ANY device (PC or Phone). Offline logins skip directly
+  //    to the cached local IndexedDB user list for instant zero-network sign-in.
   let targetWsId = currentWsId;
   let dirRecord = null;
-  if (typeof lookupAccountInDirectory === 'function') {
+  if (navigator.onLine !== false && typeof lookupAccountInDirectory === 'function') {
     try {
-      dirRecord = await lookupAccountInDirectory(identifier);
+      dirRecord = await Promise.race([
+        lookupAccountInDirectory(identifier),
+        new Promise(resolve => setTimeout(() => resolve(null), 3000))
+      ]);
     } catch {}
   }
 
@@ -1293,15 +1312,17 @@ async function handleLogin(form) {
     if (typeof setActiveBranchId === 'function') {
       setActiveBranchId(activeBranch.id, activeWs);
     }
-    hydrateActiveBranchFromCloud(activeBranch.id);
+    if (navigator.onLine !== false) {
+      hydrateActiveBranchFromCloud(activeBranch.id);
+    }
   }
-  safeSessionSet(AUTH_SESSION_KEY, JSON.stringify({
+  setSavedAuthSession({
     id: user.id,
     passwordHash: user.passwordHash,
     workspaceId: activeWs
-  }));
+  });
   // Ensure this account is indexed in global directory for seamless cross-device login
-  if (!dirRecord && typeof registerAccountInDirectory === 'function') {
+  if (!dirRecord && navigator.onLine !== false && typeof registerAccountInDirectory === 'function') {
     registerAccountInDirectory(user, activeWs, state.companyName).catch(() => {});
   }
   snapshotCurrentBranch();
@@ -1319,7 +1340,7 @@ async function handleLogin(form) {
 function logout() {
   stopAutoLockWatcher();
   clearScreenLock();
-  safeSessionRemove(AUTH_SESSION_KEY);
+  clearSavedAuthSession();
   safeSessionRemove(LAST_ACTIVITY_KEY);
   state.currentUserId = '';
   state.posCart = [];
@@ -1691,10 +1712,140 @@ function getActiveWorkspaceTemplate(companyName = '') {
     : createBlankWorkspaceState({ companyName: companyName || state?.companyName || 'My Company' });
 }
 
+const OFFLINE_DIRTY_PREFIX = 'tide-erp-offline-dirty:';
+const OFFLINE_PRODUCTS_PREFIX = 'tide-erp-offline-products:';
+
+function offlineScopeKey() {
+  const wsId = typeof getActiveWorkspaceId === 'function' ? getActiveWorkspaceId() : 'ws_primary';
+  const brId = activeBranch?.id || state?.activeBranchId || 'BR-MAIN';
+  return `${wsId}::${brId}`;
+}
+function markOfflineDirty() {
+  safeStorageSet(`${OFFLINE_DIRTY_PREFIX}${offlineScopeKey()}`, String(Date.now()));
+}
+function hasOfflineDirty() {
+  return Boolean(safeStorageGet(`${OFFLINE_DIRTY_PREFIX}${offlineScopeKey()}`));
+}
+function clearOfflineDirty() {
+  safeStorageRemove(`${OFFLINE_DIRTY_PREFIX}${offlineScopeKey()}`);
+}
+function getOfflineProductIds() {
+  try {
+    const arr = JSON.parse(safeStorageGet(`${OFFLINE_PRODUCTS_PREFIX}${offlineScopeKey()}`) || '[]');
+    return Array.isArray(arr) ? arr : [];
+  } catch { return []; }
+}
+function queueOfflineProductIds(ids) {
+  const list = Array.isArray(ids) ? ids.filter(Boolean) : [ids].filter(Boolean);
+  if (!list.length) return;
+  const set = new Set(getOfflineProductIds());
+  list.forEach(id => set.add(String(id)));
+  safeStorageSet(`${OFFLINE_PRODUCTS_PREFIX}${offlineScopeKey()}`, JSON.stringify(Array.from(set)));
+}
+function clearOfflineProductIds() {
+  safeStorageRemove(`${OFFLINE_PRODUCTS_PREFIX}${offlineScopeKey()}`);
+}
+
+let firebaseSdkLoadPromise = null;
+function ensureFirebaseSdkLoaded() {
+  if (typeof window !== 'undefined' && window.firebase) return Promise.resolve(true);
+  if (navigator.onLine === false) return Promise.resolve(false);
+  if (firebaseSdkLoadPromise) return firebaseSdkLoadPromise;
+  const loadScript = (src) => new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = src;
+    s.async = false;
+    s.onload = () => resolve(true);
+    s.onerror = () => reject(new Error(`Failed to load ${src}`));
+    document.head.appendChild(s);
+  });
+  firebaseSdkLoadPromise = (async () => {
+    try {
+      await loadScript('https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js');
+      await loadScript('https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js');
+      return Boolean(window.firebase);
+    } catch (err) {
+      console.warn('Could not load Firebase SDK on reconnect:', err);
+      return false;
+    } finally {
+      firebaseSdkLoadPromise = null;
+    }
+  })();
+  return firebaseSdkLoadPromise;
+}
+
+let offlineFlushInFlight = null;
+async function flushOfflineChangesToCloud() {
+  if (navigator.onLine === false) return false;
+  const dirty = hasOfflineDirty();
+  const pendingProdIds = getOfflineProductIds();
+  const pendingSales = Array.isArray(state?.queue) && state.queue.length > 0;
+  if (!dirty && !pendingProdIds.length && !pendingSales) return false;
+  if (offlineFlushInFlight) return offlineFlushInFlight;
+
+  offlineFlushInFlight = (async () => {
+    try {
+      const sdkReady = await ensureFirebaseSdkLoaded();
+      if (!sdkReady) return false;
+
+      const wsId = typeof getActiveWorkspaceId === 'function' ? getActiveWorkspaceId() : 'ws_primary';
+      const brId = activeBranch?.id || state?.activeBranchId || 'BR-MAIN';
+      if (typeof window.TideFirebase?.initFirebase === 'function') {
+        await window.TideFirebase.initFirebase();
+        window.TideFirebase.setWorkspace?.(wsId);
+        window.TideFirebase.setBranch?.(brId);
+      }
+
+      // 1. Push any queued product mutations (e.g., offline POS stock deductions, edits, new items)
+      if (pendingProdIds.length && typeof window.TideFirebase?.batchSyncProducts === 'function') {
+        const idSet = new Set(pendingProdIds.map(String));
+        const toSync = (state.products || []).filter(p => p && idSet.has(String(p.id)));
+        if (toSync.length) {
+          await window.TideFirebase.batchSyncProducts(toSync);
+        }
+        clearOfflineProductIds();
+      }
+
+      // 2. Push modular ERP state BEFORE pulling cloud state so offline sales/edits are never overwritten
+      let pushedOk = true;
+      if ((dirty || pendingSales) && typeof pushStateToCloud === 'function') {
+        snapshotCurrentBranch();
+        pushedOk = await pushStateToCloud(state, true, true);
+      }
+
+      if (pushedOk) {
+        clearOfflineDirty();
+        if (Array.isArray(state.queue) && state.queue.length > 0) {
+          state.queue = [];
+          await persistState(state, wsId);
+        }
+        updateConnection();
+        return true;
+      }
+      return false;
+    } catch (err) {
+      console.warn('Offline flush deferred until stable connection:', err);
+      return false;
+    } finally {
+      offlineFlushInFlight = null;
+    }
+  })();
+
+  return offlineFlushInFlight;
+}
+
 function syncProductToCloud(product) {
   if (!product || !product.id) return;
+  if (navigator.onLine === false || !window.firebase) {
+    queueOfflineProductIds([product.id]);
+    markOfflineDirty();
+    return;
+  }
   if (typeof window.TideFirebase?.saveProduct === 'function') {
-    window.TideFirebase.saveProduct(product);
+    Promise.resolve(window.TideFirebase.saveProduct(product)).catch(() => {
+      queueOfflineProductIds([product.id]);
+      markOfflineDirty();
+    });
   }
 }
 
@@ -1708,31 +1859,54 @@ function syncProductsBatchToCloud(products) {
     unique.push(p);
   }
   if (!unique.length) return;
+  if (navigator.onLine === false || !window.firebase) {
+    queueOfflineProductIds(unique.map(p => p.id));
+    markOfflineDirty();
+    return;
+  }
   if (typeof window.TideFirebase?.batchSyncProducts === 'function') {
-    window.TideFirebase.batchSyncProducts(unique);
+    Promise.resolve(window.TideFirebase.batchSyncProducts(unique)).catch(() => {
+      queueOfflineProductIds(unique.map(p => p.id));
+      markOfflineDirty();
+    });
   }
 }
 
 function saveState() {
   snapshotCurrentBranch();
   persistState(state);
-  if (typeof pushStateToCloud === 'function') pushStateToCloud(state);
+  const offlineNow = navigator.onLine === false;
+  const notHydrated = typeof isCloudHydrated === 'function' && !isCloudHydrated();
+  if (offlineNow || notHydrated) {
+    markOfflineDirty();
+  } else if (typeof pushStateToCloud === 'function') {
+    pushStateToCloud(state);
+  }
   updateConnection();
 }
 
 function updateConnection() {
-  const offline = !navigator.onLine;
-  if (!offline && state.queue.length > 0) {
-    state.queue = [];
-    persistState(state);
-  }
+  const offline = navigator.onLine === false;
+  const pendingCount = Array.isArray(state?.queue) ? state.queue.length : 0;
+  const dirtyOffline = hasOfflineDirty() || getOfflineProductIds().length > 0;
   const dot = document.getElementById('connection-dot');
   const label = document.getElementById('connection-label');
-  if (dot) dot.classList.toggle('offline', offline || state.queue.length > 0);
+  if (dot) dot.classList.toggle('offline', offline || pendingCount > 0 || dirtyOffline);
   if (label) {
-    label.textContent = state.queue.length
-      ? `${state.queue.length} offline sale${state.queue.length === 1 ? '' : 's'} waiting to sync`
-      : 'Saved in IndexedDB';
+    if (offline) {
+      label.textContent = pendingCount
+        ? `Offline · ${pendingCount} sale${pendingCount === 1 ? '' : 's'} queued`
+        : 'Offline mode · Saved locally';
+    } else if (pendingCount > 0) {
+      label.textContent = `${pendingCount} offline sale${pendingCount === 1 ? '' : 's'} syncing…`;
+    } else if (dirtyOffline) {
+      label.textContent = 'Syncing offline changes…';
+    } else {
+      label.textContent = 'Saved in IndexedDB';
+    }
+  }
+  if (offline && typeof updateCloudStatusUI === 'function') {
+    updateCloudStatusUI('offline');
   }
   const count = document.getElementById('order-count');
   if (count) count.textContent = state.orders.filter(o => o.status === 'Draft' || o.status === 'Final').length;
@@ -9325,7 +9499,7 @@ async function handleDialogSubmit(form) {
     }
     if (state.currentUserId === user.id) {
       if (!activateAssignedBranch(user)) { toast('This account must remain assigned to an active branch'); return; }
-      safeSessionSet(AUTH_SESSION_KEY, JSON.stringify({ id: user.id, passwordHash: user.passwordHash, workspaceId: getActiveWorkspaceId() }));
+      setSavedAuthSession({ id: user.id, passwordHash: user.passwordHash, workspaceId: getActiveWorkspaceId() });
     }
     recordActivity('User account updated', `${name} · ${role}`, user.id);
     saveState(); document.getElementById('app-modal').close(); render(); toast(`User ${name} updated`); return;
@@ -9361,7 +9535,7 @@ async function handleDialogSubmit(form) {
       registerAccountInDirectory(user, getActiveWorkspaceId(), state.companyName, previousUser).catch(() => {});
     }
     if (state.currentUserId === user.id) {
-      safeSessionSet(AUTH_SESSION_KEY, JSON.stringify({ id: user.id, passwordHash: user.passwordHash, workspaceId: getActiveWorkspaceId() }));
+      setSavedAuthSession({ id: user.id, passwordHash: user.passwordHash, workspaceId: getActiveWorkspaceId() });
     }
     saveState(); document.getElementById('app-modal').close(); render(); toast(`Login credentials saved for ${user.name}`); return;
   }
@@ -9383,7 +9557,7 @@ async function handleDialogSubmit(form) {
     if (typeof registerAccountInDirectory === 'function') {
       registerAccountInDirectory(user, getActiveWorkspaceId(), state.companyName, previousUser).catch(() => {});
     }
-    safeSessionSet(AUTH_SESSION_KEY, JSON.stringify({ id: user.id, passwordHash: user.passwordHash, workspaceId: getActiveWorkspaceId() }));
+    setSavedAuthSession({ id: user.id, passwordHash: user.passwordHash, workspaceId: getActiveWorkspaceId() });
     recordActivity('Account profile and credentials updated', user.name, user.id);
     saveState(); document.getElementById('app-modal').close(); render(); toast('Account profile updated'); return;
   }
@@ -9792,7 +9966,7 @@ function handleAction(button) {
         const nextAdmin = state.users.find(item => item.role === 'Owner / Administrator' && item.status === 'Active');
         const nextActive = state.users.find(item => item.status === 'Active');
         state.currentUserId = (builtInOwner || nextAdmin || nextActive)?.id || '';
-        if (state.currentUserId) { const nextUser = state.users.find(item => item.id === state.currentUserId); safeSessionSet(AUTH_SESSION_KEY, JSON.stringify({ id: nextUser.id, passwordHash: nextUser.passwordHash })); } else safeSessionRemove(AUTH_SESSION_KEY);
+        if (state.currentUserId) { const nextUser = state.users.find(item => item.id === state.currentUserId); setSavedAuthSession({ id: nextUser.id, passwordHash: nextUser.passwordHash, workspaceId: getActiveWorkspaceId() }); } else clearSavedAuthSession();
       }
       if (button.dataset.deleteMode === 'erase-all') {
         state.activityLog = (state.activityLog || []).filter(item => item.actor !== user.name);
@@ -11783,9 +11957,8 @@ async function initApp() {
     }
   } catch {}
 
-  // 0. Resolve active tenant workspace from saved session (or last active workspace) BEFORE loading data
-  let savedSession = null;
-  try { savedSession = JSON.parse(safeSessionGet(AUTH_SESSION_KEY) || 'null'); } catch { }
+  // 0. Resolve active tenant workspace from saved session (persisted across PWA close for offline launch)
+  const savedSession = getSavedAuthSession();
   const bootWorkspaceId = savedSession?.workspaceId || (typeof getActiveWorkspaceId === 'function' ? getActiveWorkspaceId() : 'ws_primary');
   if (typeof setActiveWorkspaceId === 'function') {
     setActiveWorkspaceId(bootWorkspaceId);
@@ -11846,16 +12019,19 @@ async function initApp() {
   if (signedInUser) {
     state.currentUserId = signedInUser.id;
     if (!activateAssignedBranch(signedInUser)) {
-      state.currentUserId = ''; safeSessionRemove(AUTH_SESSION_KEY);
+      state.currentUserId = ''; clearSavedAuthSession();
       hideBootSplash();
       renderAuthGate('This account has no active assigned branch. Ask an administrator to assign it to an active branch.');
       return;
     }
+    // Mirror active session to both sessionStorage & localStorage for seamless offline PWA reopen
+    setSavedAuthSession({ id: signedInUser.id, passwordHash: signedInUser.passwordHash, workspaceId: bootWorkspaceId });
     const hash = (location.hash || '').replace(/^#/, '');
     page = hash && pageLabels[hash] ? hash : 'home';
     document.getElementById('auth-gate').hidden = true;
     document.querySelector('.app-shell').hidden = false;
     render();
+    updateConnection();
     hideBootSplash();
 
     let savedLock = null;
@@ -11869,7 +12045,7 @@ async function initApp() {
   } else {
     stopAutoLockWatcher();
     clearScreenLock();
-    safeSessionRemove(AUTH_SESSION_KEY);
+    clearSavedAuthSession();
     state.currentUserId = '';
     renderAuthGate();
     window.TideI18n?.applyDomTranslations?.(document);
@@ -11883,8 +12059,14 @@ async function initApp() {
   };
 
   (async () => {
+    if (navigator.onLine === false) {
+      if (typeof updateCloudStatusUI === 'function') updateCloudStatusUI('offline');
+      updateConnection();
+      return;
+    }
     try {
       const bootBranchId = activeBranch?.id || 'BR-MAIN';
+      await ensureFirebaseSdkLoaded();
       if (typeof window.TideFirebase?.initFirebase === 'function') {
         await window.TideFirebase.initFirebase();
         window.TideFirebase.setWorkspace?.(bootWorkspaceId);
@@ -11892,6 +12074,17 @@ async function initApp() {
       }
       // Abort if user already signed into / registered a different company or switched branch
       if ((typeof getActiveWorkspaceId === 'function' ? getActiveWorkspaceId() : 'ws_primary') !== bootWorkspaceId || activeBranch?.id !== bootBranchId) return;
+
+      // Flush any offline sales/edits FIRST so remote hydration never clobbers offline work
+      const hadPendingOffline = hasOfflineDirty() || getOfflineProductIds().length > 0 || (Array.isArray(state.queue) && state.queue.length > 0);
+      if (hadPendingOffline) {
+        const flushed = await flushOfflineChangesToCloud();
+        if (flushed) {
+          attachActiveWorkspaceStreams();
+          if (state.currentUserId) toast('☁️ Offline changes synced to cloud');
+          return;
+        }
+      }
 
       // Hydrate modular ERP docs once, then let streamProducts() be the single authoritative
       // real-time product loader (eliminates duplicate full-collection reads on every refresh!)
@@ -11932,14 +12125,37 @@ async function initApp() {
       }
     } catch (err) {
       console.warn('Background cloud hydration fell back to local cache:', err);
-      attachActiveWorkspaceStreams();
+      if (navigator.onLine === false) {
+        if (typeof updateCloudStatusUI === 'function') updateCloudStatusUI('offline');
+      } else {
+        attachActiveWorkspaceStreams();
+      }
     }
   })();
 
-  // Auto-reconcile with cloud whenever a device comes back online
+  // Auto-reconcile with cloud whenever a device comes back online (flush offline edits FIRST!)
   window.addEventListener('online', async () => {
+    updateConnection();
     try {
-      if (typeof pushStateToCloud === 'function') await pushStateToCloud(state, true);
+      await new Promise(resolve => setTimeout(resolve, 600));
+      if (navigator.onLine === false) return;
+      const flushed = await flushOfflineChangesToCloud();
+      if (flushed) {
+        attachActiveWorkspaceStreams();
+        if (state.currentUserId) {
+          render();
+          toast('☁️ Back online — offline changes synced to cloud');
+        }
+        return;
+      }
+      await ensureFirebaseSdkLoaded();
+      const wsId = typeof getActiveWorkspaceId === 'function' ? getActiveWorkspaceId() : 'ws_primary';
+      const brId = activeBranch?.id || state?.activeBranchId || 'BR-MAIN';
+      if (typeof window.TideFirebase?.initFirebase === 'function') {
+        await window.TideFirebase.initFirebase();
+        window.TideFirebase.setWorkspace?.(wsId);
+        window.TideFirebase.setBranch?.(brId);
+      }
       if (typeof pullFullCloudState === 'function') {
         const res = await pullFullCloudState(state, getActiveWorkspaceTemplate());
         if (res?.hydrated && res.state) {
@@ -11948,11 +12164,14 @@ async function initApp() {
           state = res.state;
           state.currentUserId = curId;
           state.products = curProds;
-          persistState(state);
-          render();
+          await persistState(state, wsId);
+          if (state.currentUserId) render();
         }
       }
-    } catch {}
+      attachActiveWorkspaceStreams();
+    } catch {} finally {
+      updateConnection();
+    }
   });
 
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {

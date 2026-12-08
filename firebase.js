@@ -212,10 +212,14 @@
     if (initPromise && !customConfig) return initPromise;
 
     initPromise = (async () => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false && (typeof window === 'undefined' || !window.firebase)) {
+        return null;
+      }
       let retries = 0;
-      while ((typeof window === 'undefined' || !window.firebase) && retries < 30) {
+      while ((typeof window === 'undefined' || !window.firebase) && retries < 12) {
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) break;
         retries++;
-        await new Promise(r => setTimeout(r, 350));
+        await new Promise(r => setTimeout(r, 250));
       }
 
       if (typeof window === 'undefined' || !window.firebase) {

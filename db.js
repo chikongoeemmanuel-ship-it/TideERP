@@ -388,6 +388,7 @@ function encodeAccountKey(prefix, rawVal) {
 async function lookupAccountInDirectory(identifier) {
   const norm = String(identifier || '').trim().toLowerCase();
   if (!norm) return null;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return null;
   const db = await ensureFirestoreReady();
   if (!db) return null;
 
@@ -686,6 +687,9 @@ function extractModulePayload(state, moduleName) {
 
 async function ensureFirestoreReady() {
   if (firestoreDb) return firestoreDb;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false && (typeof window === 'undefined' || !window.firebase)) {
+    return null;
+  }
   if (typeof window !== 'undefined' && window.TideFirebase?.initFirebase) {
     const db = await window.TideFirebase.initFirebase();
     if (db) {
@@ -696,9 +700,10 @@ async function ensureFirestoreReady() {
   }
 
   let retries = 0;
-  while ((typeof window === 'undefined' || !window.firebase) && retries < 25) {
+  while ((typeof window === 'undefined' || !window.firebase) && retries < 12) {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) break;
     retries++;
-    await new Promise(r => setTimeout(r, 350));
+    await new Promise(r => setTimeout(r, 250));
   }
   if (typeof window === 'undefined' || !window.firebase) return null;
 
@@ -948,11 +953,15 @@ async function pullFullCloudState(localState, initialState) {
 let cloudInitRetries = 0;
 function initCloudSync(workspaceId, onRemoteUpdate) {
   if (typeof window === 'undefined') return false;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    updateCloudStatusUI('offline');
+    return false;
+  }
   if (!window.firebase) {
     updateCloudStatusUI('connecting');
-    if (cloudInitRetries < 25) {
+    if (cloudInitRetries < 15) {
       cloudInitRetries++;
-      setTimeout(() => initCloudSync(workspaceId, onRemoteUpdate), 400);
+      setTimeout(() => initCloudSync(workspaceId, onRemoteUpdate), 350);
     } else {
       console.warn('Firebase SDK not loaded after retries; running in local offline mode.');
       updateCloudStatusUI('error');
@@ -1096,8 +1105,13 @@ function mergeWorkspaceState(localState, remoteState) {
 
 let cloudSaveDebounce = null;
 async function pushStateToCloud(state, immediate = false, forceAll = false) {
-  if (!cloudSyncActive || !firestoreDb || !state) return;
-  if (!cloudHydrated && !forceAll) return; // Never overwrite cloud before initial hydration!
+  if (!state) return false;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
+  if (forceAll && !firestoreDb) {
+    firestoreDb = await ensureFirestoreReady();
+  }
+  if ((!cloudSyncActive && !forceAll) || !firestoreDb) return false;
+  if (!cloudHydrated && !forceAll) return false; // Never overwrite cloud before initial hydration!
   if (isReceivingCloudBroadcast) {
     // Queue local edits instead of dropping them during an incoming cloud broadcast
     pendingCloudPush = {
@@ -1105,7 +1119,7 @@ async function pushStateToCloud(state, immediate = false, forceAll = false) {
       immediate: Boolean(immediate || pendingCloudPush?.immediate),
       forceAll: Boolean(forceAll || pendingCloudPush?.forceAll)
     };
-    return;
+    return false;
   }
 
   const doPush = async () => {
@@ -1131,7 +1145,7 @@ async function pushStateToCloud(state, immediate = false, forceAll = false) {
         dirtyModules.push({ modName, data, hash, isBranchScoped });
       }
 
-      if (dirtyModules.length === 0) return;
+      if (dirtyModules.length === 0) return true;
 
       const batch = firestoreDb.batch();
       const sharedCol = modulesCollectionRef(firestoreDb, pushWsId);
@@ -1156,16 +1170,19 @@ async function pushStateToCloud(state, immediate = false, forceAll = false) {
         if (forceAll) cloudHydrated = true;
       }
       console.info(`✓ Synced ${dirtyModules.length} ERP module(s) for ${pushWsId}/${pushBranchId}: ${dirtyModules.map(m => m.modName).join(', ')}`);
+      return true;
     } catch (err) {
       console.warn('Live cloud ERP push failed (changes remain safely cached in IndexedDB and will retry):', err);
+      return false;
     }
   };
 
   if (cloudSaveDebounce) clearTimeout(cloudSaveDebounce);
   if (immediate) {
-    await doPush();
+    return await doPush();
   } else {
     cloudSaveDebounce = setTimeout(doPush, 350);
+    return true;
   }
 }
 
