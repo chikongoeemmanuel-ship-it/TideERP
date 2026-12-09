@@ -1,4 +1,4 @@
-const CACHE = 'tide-erp-v219';
+const CACHE = 'tide-erp-v220';
 const APP_SHELL_URL = './';
 const LOCAL_ASSETS = [
   './app.css?v=153',
@@ -8,7 +8,7 @@ const LOCAL_ASSETS = [
   './trash.js?v=97',
   './table-tools.js?v=6',
   './i18n.js?v=5',
-  './app.js?v=206',
+  './app.js?v=207',
   './manifest.webmanifest',
   './tide.svg',
   './icon-180.png',
@@ -161,8 +161,27 @@ self.addEventListener('fetch', event => {
     return;
   }
 
+  // 2b. Manifest — network-first so desktop browsers always see latest PWA install metadata
+  if (url.pathname.endsWith('.webmanifest')) {
+    event.respondWith(
+      caches.open(CACHE).then(async (cache) => {
+        try {
+          const netRes = await fetch(event.request, { cache: 'no-cache' });
+          if (netRes && netRes.ok) {
+            const clean = await toCleanResponse(netRes);
+            cache.put(event.request, clean.clone());
+            return clean;
+          }
+        } catch {}
+        const cached = await cache.match(event.request, { ignoreSearch: true });
+        return cached ? toCleanResponse(cached) : new Response('{}', { status: 503, headers: { 'Content-Type': 'application/manifest+json' } });
+      })
+    );
+    return;
+  }
+
   // 3. Versioned & static local assets — cache-first (0ms offline & online!)
-  if (url.searchParams.has('v') || /\.(css|js|svg|png|jpg|jpeg|webp|woff2?|webmanifest)$/i.test(url.pathname)) {
+  if (url.searchParams.has('v') || /\.(css|js|svg|png|jpg|jpeg|webp|woff2?)$/i.test(url.pathname)) {
     event.respondWith(
       caches.open(CACHE).then(async (cache) => {
         const exact = await cache.match(event.request);

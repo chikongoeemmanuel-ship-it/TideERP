@@ -12350,8 +12350,120 @@ async function initApp() {
   });
 
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-    navigator.serviceWorker.register('./sw.js').then(reg => reg.update()).catch(() => { });
+    navigator.serviceWorker.register('/sw.js', { scope: '/' }).then(reg => reg.update()).catch(() => { });
   }
+
+  initPwaInstallSupport();
+}
+
+function isRunningAsInstalledPwa() {
+  return Boolean(
+    window.matchMedia?.('(display-mode: standalone)')?.matches
+    || window.matchMedia?.('(display-mode: window-controls-overlay)')?.matches
+    || window.navigator?.standalone === true
+  );
+}
+
+function openDesktopInstallGuideModal() {
+  const modal = document.getElementById('app-modal');
+  const form = document.getElementById('modal-content');
+  if (!modal || !form) return;
+  const ua = navigator.userAgent || '';
+  const isEdge = /Edg\//i.test(ua);
+  const isChrome = /Chrome\//i.test(ua) && !isEdge;
+  const isSafari = /Safari\//i.test(ua) && !/Chrome|Chromium|Edg/i.test(ua);
+  const isFirefox = /Firefox\//i.test(ua);
+
+  const stepsHtml = isEdge
+    ? `
+      <ol style="margin:8px 0 0;padding-left:18px;line-height:1.7;font-size:13px">
+        <li>Click the <strong>App Available (⊕)</strong> icon at the right end of the Microsoft Edge address bar, <em>or</em></li>
+        <li>Click <strong>⋯ (Menu) → Apps → Install Tide ERP</strong> (or <em>Install this site as an app</em>).</li>
+        <li>If it says <em>Open in app</em>, Tide ERP is already installed — check <strong>edge://apps</strong> or your Start Menu.</li>
+      </ol>`
+    : isChrome
+      ? `
+        <ol style="margin:8px 0 0;padding-left:18px;line-height:1.7;font-size:13px">
+          <li>Click the <strong>Install (⊕)</strong> icon at the right end of the Chrome address bar, <em>or</em></li>
+          <li>Click <strong>⋮ (Menu) → Cast, save, and share → Install page as app…</strong></li>
+          <li>Make sure you are not in <strong>Incognito / Guest</strong> mode. If you installed it previously and deleted the shortcut, open <code>chrome://apps</code> to launch or uninstall &amp; reinstall it.</li>
+        </ol>`
+      : isSafari
+        ? `
+          <ol style="margin:8px 0 0;padding-left:18px;line-height:1.7;font-size:13px">
+            <li>On <strong>Mac (macOS Sonoma+)</strong>: Click <strong>File → Add to Dock…</strong> in Safari's menu bar.</li>
+            <li>On <strong>iPhone / iPad</strong>: Tap the <strong>Share (□↑)</strong> button → <strong>Add to Home Screen</strong>.</li>
+          </ol>`
+        : isFirefox
+          ? `
+            <p style="margin:8px 0 0;line-height:1.6;font-size:13px">Desktop Firefox does not support installing PWAs natively. Open <strong>https://tideerp.vercel.app</strong> in <strong>Google Chrome</strong> or <strong>Microsoft Edge</strong> to install Tide ERP as a standalone Windows/Mac desktop app.</p>`
+          : `
+            <p style="margin:8px 0 0;line-height:1.6;font-size:13px">Open the browser menu and select <strong>Install Tide ERP</strong> or <strong>Install page as app</strong> (use Google Chrome or Microsoft Edge on PC).</p>`;
+
+  form.innerHTML = `
+    <div style="display:flex;flex-direction:column;gap:12px">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
+        <h2 style="margin:0;font-size:18px">Install Tide ERP App</h2>
+        <button type="button" class="button small" onclick="document.getElementById('app-modal')?.close()">✕</button>
+      </div>
+      <p class="panel-subtitle" style="margin:0;font-size:13px">Install Tide ERP on your PC for a standalone desktop window, Start Menu / Taskbar icon, and instant offline launch.</p>
+      <div style="background:var(--bg-subtle, rgba(0,0,0,0.03));border:1px solid var(--line, #cbd8e6);border-radius:10px;padding:12px 14px">
+        <strong style="font-size:13px">How to install in your browser:</strong>
+        ${stepsHtml}
+      </div>
+      <div class="modal-actions" style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px">
+        <button type="button" class="button primary" onclick="document.getElementById('app-modal')?.close()">Got it</button>
+      </div>
+    </div>
+  `;
+  delete form.dataset.dialogKind;
+  modal.showModal();
+}
+
+function initPwaInstallSupport() {
+  const btn = document.getElementById('install-button');
+  if (!btn) return;
+
+  const updateInstallBtn = () => {
+    if (isRunningAsInstalledPwa()) {
+      btn.hidden = true;
+      return;
+    }
+    const ready = Boolean(window.__tideInstallPrompt);
+    btn.hidden = false;
+    btn.title = ready
+      ? 'Install Tide ERP on this device (1-click install)'
+      : 'Install Tide ERP as a desktop / phone app';
+    btn.setAttribute('aria-label', btn.title);
+    btn.classList.toggle('install-ready', ready);
+  };
+
+  window.__onTideInstallPrompt = () => updateInstallBtn();
+
+  window.addEventListener('appinstalled', () => {
+    window.__tideInstallPrompt = null;
+    btn.hidden = true;
+    toast('✓ Tide ERP installed! You can now launch it directly from your desktop or apps menu.');
+  });
+
+  btn.addEventListener('click', async () => {
+    const promptEvent = window.__tideInstallPrompt;
+    if (promptEvent && typeof promptEvent.prompt === 'function') {
+      try {
+        promptEvent.prompt();
+        const choice = await promptEvent.userChoice;
+        if (choice?.outcome === 'accepted') {
+          window.__tideInstallPrompt = null;
+          btn.hidden = true;
+          toast('⬇ Installing Tide ERP…');
+        }
+        return;
+      } catch {}
+    }
+    openDesktopInstallGuideModal();
+  });
+
+  updateInstallBtn();
 }
 
 // Start app
