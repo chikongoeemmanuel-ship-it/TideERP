@@ -348,6 +348,14 @@
     tbody.appendChild(frag);
   }
 
+  const POWERBAR_OPEN_PREFIX = 'tide-erp-powerbar-open:';
+  function isPowerBarOpen(tableKey) {
+    try { return localStorage.getItem(`${POWERBAR_OPEN_PREFIX}${tableKey}`) === '1'; } catch { return false; }
+  }
+  function setPowerBarOpen(tableKey, open) {
+    try { localStorage.setItem(`${POWERBAR_OPEN_PREFIX}${tableKey}`, open ? '1' : '0'); } catch {}
+  }
+
   function renderPowerBar(table, tableKey, cols, prefs) {
     const scrollWrap = table.closest('.table-scroll');
     if (!scrollWrap || !scrollWrap.parentElement) return;
@@ -356,7 +364,8 @@
     const bar = (existing && existing.classList.contains('table-power-bar'))
       ? existing
       : document.createElement('div');
-    bar.className = 'table-power-bar';
+    const isOpen = isPowerBarOpen(tableKey);
+    bar.className = `table-power-bar${isOpen ? ' is-open' : ' is-collapsed'}`;
 
     const sortableCols = cols.filter(c => !c.isCheckbox && !c.isAction);
     const editableCols = cols.filter(c => !c.isCheckbox);
@@ -367,42 +376,85 @@
     const sortVal = prefs.sortCol >= 0 ? `${prefs.sortCol}:${prefs.sortDir}` : '';
     const groupVal = prefs.groupCol >= 0 ? String(prefs.groupCol) : '';
 
+    const activeBadges = [];
+    if (prefs.sortCol >= 0) {
+      const sc = cols.find(c => c.origIdx === prefs.sortCol);
+      activeBadges.push(`Sorted: ${sc ? colLabel(sc) : ''}`);
+    }
+    if (prefs.groupCol >= 0) {
+      const gc = cols.find(c => c.origIdx === prefs.groupCol);
+      activeBadges.push(`Grouped: ${gc ? colLabel(gc) : ''}`);
+    }
+    if (visibleEditableCount < editableCols.length) {
+      activeBadges.push(`${visibleEditableCount}/${editableCols.length} cols`);
+    }
+
     bar.innerHTML = `
-      <div class="table-power-left">
-        <label class="table-power-control" title="Sort list rows">
-          <span class="table-power-icon">⇅</span>
-          <select class="table-power-select" data-tp-role="sort" aria-label="Sort list">
-            <option value="" ${!sortVal ? 'selected' : ''}>Sort: Default</option>
-            ${sortableCols.map(c => `
-              <option value="${c.origIdx}:asc" ${sortVal === `${c.origIdx}:asc` ? 'selected' : ''}>${escapeHtml(colLabel(c))} (A→Z / Low→High)</option>
-              <option value="${c.origIdx}:desc" ${sortVal === `${c.origIdx}:desc` ? 'selected' : ''}>${escapeHtml(colLabel(c))} (Z→A / High→Low)</option>
-            `).join('')}
-          </select>
-        </label>
-        <label class="table-power-control" title="Cluster similar items together">
-          <span class="table-power-icon">⊞</span>
-          <select class="table-power-select" data-tp-role="group" aria-label="Group by similarity">
-            <option value="" ${!groupVal ? 'selected' : ''}>Group: None</option>
-            ${sortableCols.map(c => `
-              <option value="${c.origIdx}" ${groupVal === String(c.origIdx) ? 'selected' : ''}>Group by ${escapeHtml(colLabel(c))}</option>
-            `).join('')}
-          </select>
-        </label>
+      <div class="table-power-header">
+        <button type="button" class="table-power-toggle" data-tp-role="toggle" aria-expanded="${isOpen ? 'true' : 'false'}">
+          <span class="table-power-toggle-title">⚙ Sort, Group &amp; Columns</span>
+          <span class="table-power-toggle-meta">
+            ${activeBadges.length
+              ? activeBadges.map(b => `<span class="filter-chip">${escapeHtml(b)}</span>`).join('')
+              : `<span class="filter-collapsed-hint">Default view</span>`}
+          </span>
+          <span class="table-power-chevron" aria-hidden="true">${isOpen ? 'Hide ▴' : 'Show ▾'}</span>
+        </button>
+        <div class="table-power-header-actions">
+          ${isCustomized ? `<button type="button" class="button small table-power-btn" data-tp-role="reset" title="Reset sort, grouping, and columns">↺ Reset</button>` : ''}
+          <button type="button" class="button small table-power-btn" data-tp-role="print" title="Print or save PDF with current sorting & selected columns">🖨 Print</button>
+        </div>
       </div>
-      <div class="table-power-right">
-        <button type="button" class="button small table-power-btn" data-tp-role="columns" title="Show, hide, reorder, or rename columns">
-          ⚙ Columns${visibleEditableCount < editableCols.length ? ` (${visibleEditableCount}/${editableCols.length})` : ''}
-        </button>
-        <button type="button" class="button small table-power-btn" data-tp-role="print" title="Print or save PDF with current sorting & selected columns">
-          🖨 Print
-        </button>
-        ${isCustomized ? `<button type="button" class="button small table-power-btn" data-tp-role="reset" title="Reset sort, grouping, and columns">↺ Reset</button>` : ''}
+      <div class="table-power-body" ${isOpen ? '' : 'hidden'}>
+        <div class="table-power-left">
+          <label class="table-power-control" title="Sort list rows">
+            <span class="table-power-icon">⇅</span>
+            <select class="table-power-select" data-tp-role="sort" aria-label="Sort list">
+              <option value="" ${!sortVal ? 'selected' : ''}>Sort: Default</option>
+              ${sortableCols.map(c => `
+                <option value="${c.origIdx}:asc" ${sortVal === `${c.origIdx}:asc` ? 'selected' : ''}>${escapeHtml(colLabel(c))} (A→Z / Low→High)</option>
+                <option value="${c.origIdx}:desc" ${sortVal === `${c.origIdx}:desc` ? 'selected' : ''}>${escapeHtml(colLabel(c))} (Z→A / High→Low)</option>
+              `).join('')}
+            </select>
+          </label>
+          <label class="table-power-control" title="Cluster similar items together">
+            <span class="table-power-icon">⊞</span>
+            <select class="table-power-select" data-tp-role="group" aria-label="Group by similarity">
+              <option value="" ${!groupVal ? 'selected' : ''}>Group: None</option>
+              ${sortableCols.map(c => `
+                <option value="${c.origIdx}" ${groupVal === String(c.origIdx) ? 'selected' : ''}>Group by ${escapeHtml(colLabel(c))}</option>
+              `).join('')}
+            </select>
+          </label>
+        </div>
+        <div class="table-power-right">
+          <button type="button" class="button small table-power-btn" data-tp-role="columns" title="Show, hide, reorder, or rename columns">
+            ⚙ Columns${visibleEditableCount < editableCols.length ? ` (${visibleEditableCount}/${editableCols.length})` : ''}
+          </button>
+          <button type="button" class="button small table-power-btn" data-tp-role="print" title="Print or save PDF with current sorting & selected columns">
+            🖨 Print
+          </button>
+          ${isCustomized ? `<button type="button" class="button small table-power-btn" data-tp-role="reset" title="Reset sort, grouping, and columns">↺ Reset</button>` : ''}
+        </div>
       </div>
     `;
 
     if (!existing || !existing.classList.contains('table-power-bar')) {
       scrollWrap.parentElement.insertBefore(bar, scrollWrap);
     }
+
+    bar.querySelector('[data-tp-role="toggle"]')?.addEventListener('click', () => {
+      const next = !isPowerBarOpen(tableKey);
+      setPowerBarOpen(tableKey, next);
+      bar.classList.toggle('is-open', next);
+      bar.classList.toggle('is-collapsed', !next);
+      const body = bar.querySelector('.table-power-body');
+      if (body) body.hidden = !next;
+      const btn = bar.querySelector('[data-tp-role="toggle"]');
+      if (btn) btn.setAttribute('aria-expanded', next ? 'true' : 'false');
+      const chev = bar.querySelector('.table-power-chevron');
+      if (chev) chev.textContent = next ? 'Hide ▴' : 'Show ▾';
+    });
 
     bar.querySelector('[data-tp-role="sort"]')?.addEventListener('change', (e) => {
       const val = e.target.value;
@@ -433,16 +485,20 @@
       openColumnEditor(table, tableKey, cols);
     });
 
-    bar.querySelector('[data-tp-role="print"]')?.addEventListener('click', () => {
-      printEnhancedTable(table, tableKey, cols);
+    bar.querySelectorAll('[data-tp-role="print"]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        printEnhancedTable(table, tableKey, cols);
+      });
     });
 
-    bar.querySelector('[data-tp-role="reset"]')?.addEventListener('click', () => {
-      resetTablePrefs(tableKey);
-      const fresh = getNormalizedPrefs(tableKey, cols);
-      applyTableState(table, tableKey, cols, fresh);
-      renderPowerBar(table, tableKey, cols, fresh);
-      if (typeof window.toast === 'function') window.toast('↺ List sorting and columns reset to default');
+    bar.querySelectorAll('[data-tp-role="reset"]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        resetTablePrefs(tableKey);
+        const fresh = getNormalizedPrefs(tableKey, cols);
+        applyTableState(table, tableKey, cols, fresh);
+        renderPowerBar(table, tableKey, cols, fresh);
+        if (typeof window.toast === 'function') window.toast('↺ List sorting and columns reset to default');
+      });
     });
 
     if (typeof window.TideI18n?.applyDomTranslations === 'function') {

@@ -13057,15 +13057,182 @@ tr.row-revoked td strong {
 }
 
 /* =========================================================
-   Universal Table Power Bar (Sort, Group, Edit Columns, Print)
+   Collapsible Filter Bars & Table Power Bar
    ========================================================= */
-.table-power-bar {
+.collapsible-filter-bar {
+  padding: 0;
+  overflow: visible;
+}
+
+.collapsible-filter-bar.is-inline {
+  border: 0;
+  border-top: 1px solid var(--line, #cbd8e6);
+  border-radius: 0;
+  margin-bottom: 0;
+  box-shadow: none;
+  background: var(--bg-subtle, #f8fafc);
+}
+
+:root[data-theme="dark"] .collapsible-filter-bar.is-inline {
+  background: rgba(255, 255, 255, 0.025);
+  border-top-color: #3a4d58;
+}
+
+.filter-collapse-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  padding: 6px 12px;
+  min-height: 36px;
+}
+
+.filter-collapse-toggle,
+.table-power-toggle {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  margin: -4px -6px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink, #0f172a);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.14s ease;
+}
+
+.filter-collapse-toggle:hover,
+.table-power-toggle:hover {
+  background: rgba(15, 23, 42, 0.045);
+}
+
+:root[data-theme="dark"] .filter-collapse-toggle,
+:root[data-theme="dark"] .table-power-toggle {
+  color: #e8f2f6;
+}
+
+:root[data-theme="dark"] .filter-collapse-toggle:hover,
+:root[data-theme="dark"] .table-power-toggle:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.filter-collapse-title,
+.table-power-toggle-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.filter-collapse-icon {
+  color: var(--brand-secondary, #ff6a00);
+  font-size: 12px;
+}
+
+.filter-collapse-summary,
+.table-power-toggle-meta {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 5px;
   flex-wrap: wrap;
-  padding: 8px 14px;
+  overflow: hidden;
+}
+
+.filter-collapsed-hint {
+  font-size: 11px;
+  color: var(--muted, #64748b);
+  font-weight: 500;
+}
+
+.filter-active-count {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--brand-secondary-soft, rgba(255, 106, 0, 0.13));
+  color: var(--brand-secondary, #ff6a00);
+  font-size: 10.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.filter-active-chips {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.filter-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.06);
+  color: var(--ink, #1e293b);
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+:root[data-theme="dark"] .filter-chip {
+  background: rgba(255, 255, 255, 0.09);
+  color: #dbe8ee;
+}
+
+.filter-collapse-chevron,
+.table-power-chevron {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted, #64748b);
+  white-space: nowrap;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.045);
+}
+
+:root[data-theme="dark"] .filter-collapse-chevron,
+:root[data-theme="dark"] .table-power-chevron {
+  background: rgba(255, 255, 255, 0.07);
+  color: #b7cad3;
+}
+
+.filter-quick-clear {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.collapsible-filter-bar .filter-bar-inner {
+  padding: 10px 14px 12px;
+  border-top: 1px solid var(--line, #cbd8e6);
+}
+
+:root[data-theme="dark"] .collapsible-filter-bar .filter-bar-inner {
+  border-top-color: #3a4d58;
+}
+
+.filter-bar-inner[hidden],
+.table-power-body[hidden] {
+  display: none !important;
+}
+
+/* =========================================================
+   Universal Table Power Bar (Sort, Group, Edit Columns, Print)
+   ========================================================= */
+.table-power-bar {
+  display: flex;
+  flex-direction: column;
   background: var(--bg-subtle, #f8fafc);
   border-top: 1px solid var(--line, #cbd8e6);
   border-bottom: 1px solid var(--line, #cbd8e6);
@@ -13074,6 +13241,36 @@ tr.row-revoked td strong {
 :root[data-theme="dark"] .table-power-bar {
   background: rgba(255, 255, 255, 0.03);
   border-color: #3a4d58;
+}
+
+.table-power-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 12px;
+  min-height: 34px;
+}
+
+.table-power-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.table-power-body {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 14px;
+  border-top: 1px solid var(--line, #cbd8e6);
+}
+
+:root[data-theme="dark"] .table-power-body {
+  border-top-color: #3a4d58;
 }
 
 .table-power-left,
@@ -13883,10 +14080,27 @@ tr.row-revoked td strong {
     min-height: 40px !important;
   }
 
-  /* Compact 2-Column Filter Bar (cuts Sales/Purchases/Expenses filter height in half!) */
+  /* Compact Collapsible 2-Column Filter Bar (cuts Sales/Purchases/Expenses filter height in half!) */
   .filter-bar {
-    padding: 10px !important;
+    padding: 0 !important;
     margin-bottom: 10px !important;
+  }
+
+  .collapsible-filter-bar.is-inline {
+    margin-bottom: 0 !important;
+  }
+
+  .filter-collapse-header,
+  .table-power-header {
+    padding: 6px 10px !important;
+  }
+
+  .filter-active-chips {
+    display: none;
+  }
+
+  .collapsible-filter-bar .filter-bar-inner {
+    padding: 10px !important;
   }
 
   .filter-bar-inner {
@@ -13894,6 +14108,11 @@ tr.row-revoked td strong {
     grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
     gap: 8px !important;
     align-items: end !important;
+  }
+
+  .filter-bar-inner[hidden],
+  .table-power-body[hidden] {
+    display: none !important;
   }
 
   .filter-bar-inner .filter-label,
@@ -13957,8 +14176,14 @@ tr.row-revoked td strong {
     gap: 8px !important;
   }
 
-  /* Sleek Compact 2x2 Table Power Bar (Sort + Group on row 1, Columns + Print on row 2) */
+  /* Sleek Compact Collapsible 2x2 Table Power Bar (Sort + Group on row 1, Columns + Print on row 2) */
   .table-power-bar {
+    display: flex !important;
+    flex-direction: column !important;
+    padding: 0 !important;
+  }
+
+  .table-power-body {
     display: grid !important;
     grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
     gap: 6px !important;
@@ -13983,11 +14208,18 @@ tr.row-revoked td strong {
     min-height: 36px !important;
   }
 
-  .table-power-bar .button {
+  .table-power-body .button {
     width: 100% !important;
     justify-content: center !important;
     min-height: 34px !important;
     padding: 5px 8px !important;
+    font-size: 11px !important;
+  }
+
+  .table-power-header .button {
+    width: auto !important;
+    min-height: 30px !important;
+    padding: 4px 8px !important;
     font-size: 11px !important;
   }
 

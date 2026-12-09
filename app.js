@@ -403,6 +403,8 @@ function canPerformAction(action, element = null) {
     case 'jump-to-expiry': case 'filter-expiry-tab': case 'set-report-tab':
     case 'jump-to-pricelist': case 'toggle-mobile-menu': case 'jump-to-pos-cart':
     case 'apply-date-range': case 'clear-date-range': case 'clear-sales-filters':
+    case 'toggle-filter-panel': case 'clear-product-filters': case 'clear-movement-filters':
+    case 'clear-purchase-filters': case 'clear-expense-filters': case 'clear-payment-report-filters':
     case 'force-cloud-sync': case 'force-reload-app':
     case 'products-page-prev': case 'products-page-next':
     case 'open-barcode-scanner':
@@ -531,6 +533,58 @@ function dateLabel(value) {
 function dateRangeFilter(kind, from, to) {
   const label = from && to ? `${dateLabel(from)} – ${dateLabel(to)}` : from ? `From ${dateLabel(from)}` : to ? `Until ${dateLabel(to)}` : 'Date range';
   return `<details class="date-filter"><summary class="button small">▦ ${esc(label)}</summary><div class="date-filter-popover"><strong>Filter by date</strong><label>From<input type="date" id="${kind}-date-from" value="${esc(from)}"></label><label>To<input type="date" id="${kind}-date-to" value="${esc(to)}"></label><div class="date-filter-actions"><button class="button small" data-action="clear-date-range" data-filter-kind="${kind}">Clear</button><button class="button small primary" data-action="apply-date-range" data-filter-kind="${kind}">Apply</button></div></div></details>`;
+}
+
+const FILTER_COLLAPSE_PREFIX = 'tide-erp-filter-open:';
+function isFilterPanelOpen(key) {
+  return safeStorageGet(`${FILTER_COLLAPSE_PREFIX}${key}`) === '1';
+}
+function toggleFilterPanel(key, panelEl) {
+  const next = !isFilterPanelOpen(key);
+  safeStorageSet(`${FILTER_COLLAPSE_PREFIX}${key}`, next ? '1' : '0');
+  if (panelEl) {
+    panelEl.classList.toggle('is-open', next);
+    panelEl.classList.toggle('is-collapsed', !next);
+    const body = panelEl.querySelector('.filter-bar-inner');
+    if (body) body.hidden = !next;
+    const btn = panelEl.querySelector('.filter-collapse-toggle');
+    if (btn) btn.setAttribute('aria-expanded', next ? 'true' : 'false');
+    const chev = panelEl.querySelector('.filter-collapse-chevron');
+    if (chev) chev.textContent = next ? 'Hide ▴' : 'Show ▾';
+  }
+  return next;
+}
+function dateRangeChip(from, to) {
+  if (from && to) return `${dateLabel(from)} – ${dateLabel(to)}`;
+  if (from) return `From ${dateLabel(from)}`;
+  if (to) return `Until ${dateLabel(to)}`;
+  return '';
+}
+function renderCollapsibleFilterBar({ key, title = 'Filters', activeChips = [], clearAction = '', bodyHtml = '', inline = false }) {
+  const isOpen = isFilterPanelOpen(key);
+  const chips = (activeChips || []).filter(Boolean);
+  const count = chips.length;
+  const summaryHtml = count
+    ? `<span class="filter-active-count">${count} active</span><span class="filter-active-chips">${chips.map(c => `<span class="filter-chip">${esc(c)}</span>`).join('')}</span>`
+    : `<span class="filter-collapsed-hint">All items</span>`;
+  return `
+    <section class="filter-bar collapsible-filter-bar${inline ? ' is-inline' : ''}${isOpen ? ' is-open' : ' is-collapsed'}" data-filter-panel="${esc(key)}">
+      <div class="filter-collapse-header">
+        <button type="button" class="filter-collapse-toggle" data-action="toggle-filter-panel" data-filter-key="${esc(key)}" aria-expanded="${isOpen ? 'true' : 'false'}">
+          <span class="filter-collapse-title">
+            <span class="filter-collapse-icon" aria-hidden="true">⛛</span>
+            <span>${esc(title)}</span>
+          </span>
+          <span class="filter-collapse-summary">${summaryHtml}</span>
+          <span class="filter-collapse-chevron" aria-hidden="true">${isOpen ? 'Hide ▴' : 'Show ▾'}</span>
+        </button>
+        ${count && clearAction ? `<button type="button" class="button small filter-quick-clear" data-action="${esc(clearAction)}" title="Clear all active filters">✕ Clear</button>` : ''}
+      </div>
+      <div class="filter-bar-inner" ${isOpen ? '' : 'hidden'}>
+        ${bodyHtml}
+      </div>
+    </section>
+  `;
 }
 
 function isWithinDateRange(value, from, to) {
@@ -3774,8 +3828,17 @@ function renderSales() {
       <button class="button primary" data-action="new-order">＋ Sales order</button>
     `)}
 
-    <section class="filter-bar">
-      <div class="filter-bar-inner">
+    ${renderCollapsibleFilterBar({
+      key: 'sales',
+      title: 'Filter orders',
+      activeChips: [
+        salesStatusFilter ? `Status: ${salesStatusFilter}` : '',
+        salesPaymentFilter ? `Payment: ${salesPaymentFilter === 'paid' ? 'Fully paid' : salesPaymentFilter === 'partial' ? 'Partially paid' : 'Unpaid / Due'}` : '',
+        salesDeliveryFilter ? `Delivery: ${salesDeliveryFilter === 'issues' ? 'With mistakes' : 'Clean'}` : '',
+        dateRangeChip(salesDateFrom, salesDateTo)
+      ],
+      clearAction: 'clear-sales-filters',
+      bodyHtml: `
         <label class="filter-label">Status
           <select class="select-control" id="sales-status">
             <option value="" ${salesStatusFilter === '' ? 'selected' : ''}>All statuses</option>
@@ -3802,8 +3865,8 @@ function renderSales() {
         </label>
         ${dateRangeFilter('sales', salesDateFrom, salesDateTo)}
         ${salesStatusFilter || salesPaymentFilter || salesDeliveryFilter || salesDateFrom || salesDateTo ? `<button class="button small" data-action="clear-sales-filters">✕ Clear filters</button>` : ''}
-      </div>
-    </section>
+      `
+    })}
 
     <section class="summary-strip">
       <div class="summary-mini"><small>Daily sales</small><strong>${money(dailySalesTotal)}</strong></div>
@@ -5108,16 +5171,6 @@ function renderProductManagement() {
         <div class="toolbar-left">
           <label class="search-box"><input id="table-search" placeholder="Search product name, SKU, category, batch…" value="${esc(tableQuery)}"></label>
           <button type="button" class="button small" data-action="open-barcode-scanner" data-scan-target="products" title="Scan barcode to find product">📷 Scan</button>
-          <select class="select-control" id="inventory-filter">
-            <option value="" ${inventoryFilter === '' ? 'selected' : ''}>All products</option>
-            <option value="low" ${inventoryFilter === 'low' ? 'selected' : ''}>Low stock</option>
-            <option value="healthy" ${inventoryFilter === 'healthy' ? 'selected' : ''}>In stock</option>
-            <option value="draft" ${inventoryFilter === 'draft' ? 'selected' : ''}>Drafts</option>
-            <option value="active" ${inventoryFilter === 'active' ? 'selected' : ''}>Active</option>
-            <option value="expired" ${inventoryFilter === 'expired' ? 'selected' : ''}>Expired (${expiredProducts.length})</option>
-            <option value="expiring-soon" ${inventoryFilter === 'expiring-soon' ? 'selected' : ''}>Expiring in ≤ 30 days (${expiring30Products.length})</option>
-            <option value="has-expiry" ${inventoryFilter === 'has-expiry' ? 'selected' : ''}>All with expiry dates (${allWithExpiry.length})</option>
-          </select>
         </div>
         <span class="muted" id="inventory-result-count" style="font-size:11px">${totalFiltered ? `Showing ${showStart}–${showEnd} of ${totalFiltered}` : '0'} (${state.products.length} total)</span>
         <div id="bulk-product-bar" class="bulk-action-bar" ${selectedCount > 0 ? 'style="display:flex"' : 'hidden style="display:none"'}>
@@ -5126,6 +5179,36 @@ function renderProductManagement() {
           <button class="button small danger-action" data-action="bulk-delete-products">Delete selected</button>
         </div>
       </div>
+      ${renderCollapsibleFilterBar({
+        key: 'products',
+        title: 'Filter products',
+        inline: true,
+        activeChips: inventoryFilter ? [{
+          low: 'Low stock',
+          healthy: 'In stock',
+          draft: 'Drafts',
+          active: 'Active',
+          expired: 'Expired',
+          'expiring-soon': 'Expiring ≤ 30 days',
+          'has-expiry': 'Has expiry dates'
+        }[inventoryFilter] || inventoryFilter] : [],
+        clearAction: 'clear-product-filters',
+        bodyHtml: `
+          <label class="filter-label">Stock &amp; Expiry
+            <select class="select-control" id="inventory-filter">
+              <option value="" ${inventoryFilter === '' ? 'selected' : ''}>All products</option>
+              <option value="low" ${inventoryFilter === 'low' ? 'selected' : ''}>Low stock</option>
+              <option value="healthy" ${inventoryFilter === 'healthy' ? 'selected' : ''}>In stock</option>
+              <option value="draft" ${inventoryFilter === 'draft' ? 'selected' : ''}>Drafts</option>
+              <option value="active" ${inventoryFilter === 'active' ? 'selected' : ''}>Active</option>
+              <option value="expired" ${inventoryFilter === 'expired' ? 'selected' : ''}>Expired (${expiredProducts.length})</option>
+              <option value="expiring-soon" ${inventoryFilter === 'expiring-soon' ? 'selected' : ''}>Expiring in ≤ 30 days (${expiring30Products.length})</option>
+              <option value="has-expiry" ${inventoryFilter === 'has-expiry' ? 'selected' : ''}>All with expiry dates (${allWithExpiry.length})</option>
+            </select>
+          </label>
+          ${inventoryFilter ? `<button type="button" class="button small" data-action="clear-product-filters">✕ Clear filter</button>` : ''}
+        `
+      })}
       <div class="table-scroll">
         <table class="data-table">
           <thead>
@@ -5317,14 +5400,26 @@ function renderInventoryManagement() {
       <div class="toolbar">
         <div class="toolbar-left">
           <label class="search-box"><input id="table-search" placeholder="Search product, movement ref, reason…" value="${esc(tableQuery)}"></label>
-          <select class="select-control" id="inventory-movement-filter">
-            <option value="" ${!inventoryMovementTypeFilter ? 'selected' : ''}>All movement types</option>
-            <option value="stocktake" ${inventoryMovementTypeFilter === 'stocktake' ? 'selected' : ''}>Stock takes only</option>
-            <option value="adjustment" ${inventoryMovementTypeFilter === 'adjustment' ? 'selected' : ''}>Manual adjustments only</option>
-          </select>
         </div>
         <span class="muted" style="font-size:11px">${filteredMovements.length} of ${movements.length} movements</span>
       </div>
+      ${renderCollapsibleFilterBar({
+        key: 'inventory-movements',
+        title: 'Filter movements',
+        inline: true,
+        activeChips: inventoryMovementTypeFilter ? [inventoryMovementTypeFilter === 'stocktake' ? 'Stock takes only' : 'Manual adjustments only'] : [],
+        clearAction: 'clear-movement-filters',
+        bodyHtml: `
+          <label class="filter-label">Movement type
+            <select class="select-control" id="inventory-movement-filter">
+              <option value="" ${!inventoryMovementTypeFilter ? 'selected' : ''}>All movement types</option>
+              <option value="stocktake" ${inventoryMovementTypeFilter === 'stocktake' ? 'selected' : ''}>Stock takes only</option>
+              <option value="adjustment" ${inventoryMovementTypeFilter === 'adjustment' ? 'selected' : ''}>Manual adjustments only</option>
+            </select>
+          </label>
+          ${inventoryMovementTypeFilter ? `<button type="button" class="button small" data-action="clear-movement-filters">✕ Clear filter</button>` : ''}
+        `
+      })}
       <div class="table-scroll">
         <table class="data-table">
           <thead>
@@ -6420,7 +6515,29 @@ function renderPurchases() {
       <div class="summary-mini"><small>Received</small><strong>${state.purchases.filter(p => p.status === 'Received').length}</strong></div>
     </section>
     <section class="table-panel">
-      <div class="toolbar"><div class="toolbar-left"><h2>Purchase orders</h2><select class="select-control" id="purchase-status"><option value="" ${purchaseStatusFilter === '' ? 'selected' : ''}>All statuses</option><option value="Draft" ${purchaseStatusFilter === 'Draft' ? 'selected' : ''}>Draft</option><option value="Pending" ${purchaseStatusFilter === 'Pending' ? 'selected' : ''}>Final</option><option value="Received" ${purchaseStatusFilter === 'Received' ? 'selected' : ''}>Received</option></select>${dateRangeFilter('purchase', purchaseDateFrom, purchaseDateTo)}</div></div>
+      <div class="toolbar"><div class="toolbar-left"><h2>Purchase orders</h2></div></div>
+      ${renderCollapsibleFilterBar({
+        key: 'purchases',
+        title: 'Filter purchases',
+        inline: true,
+        activeChips: [
+          purchaseStatusFilter ? `Status: ${purchaseStatusFilter === 'Pending' ? 'Final' : purchaseStatusFilter}` : '',
+          dateRangeChip(purchaseDateFrom, purchaseDateTo)
+        ],
+        clearAction: 'clear-purchase-filters',
+        bodyHtml: `
+          <label class="filter-label">Status
+            <select class="select-control" id="purchase-status">
+              <option value="" ${purchaseStatusFilter === '' ? 'selected' : ''}>All statuses</option>
+              <option value="Draft" ${purchaseStatusFilter === 'Draft' ? 'selected' : ''}>Draft</option>
+              <option value="Pending" ${purchaseStatusFilter === 'Pending' ? 'selected' : ''}>Final</option>
+              <option value="Received" ${purchaseStatusFilter === 'Received' ? 'selected' : ''}>Received</option>
+            </select>
+          </label>
+          ${dateRangeFilter('purchase', purchaseDateFrom, purchaseDateTo)}
+          ${purchaseStatusFilter || purchaseDateFrom || purchaseDateTo ? `<button type="button" class="button small" data-action="clear-purchase-filters">✕ Clear filters</button>` : ''}
+        `
+      })}
       <div class="table-scroll"><table class="data-table"><thead><tr><th>Reference</th><th>Supplier</th><th>Date</th><th>Units</th><th>Total</th><th>Payment</th><th>Status</th><th>Actions</th></tr></thead><tbody>${rows}</tbody></table></div>
     </section>
   `;
@@ -6502,15 +6619,30 @@ function renderExpenses() {
       <div class="toolbar">
         <div class="toolbar-left">
           <label class="search-box"><input id="table-search" placeholder="Search payee, purpose, notes, or ID…" value="${esc(tableQuery)}"></label>
-          <select class="select-control" id="expense-status">
-            <option value="" ${expenseStatusFilter === '' ? 'selected' : ''}>All statuses</option>
-            <option value="paid" ${expenseStatusFilter === 'paid' ? 'selected' : ''}>Paid</option>
-            <option value="unpaid" ${expenseStatusFilter === 'unpaid' ? 'selected' : ''}>Unpaid</option>
-          </select>
-          ${dateRangeFilter('expense', expenseDateFrom, expenseDateTo)}
         </div>
         <span class="muted" style="font-size:11px">${filtered.length} of ${allExpenses.length} expenses · <strong>${money(filteredTotal)}</strong></span>
       </div>
+      ${renderCollapsibleFilterBar({
+        key: 'expenses',
+        title: 'Filter expenses',
+        inline: true,
+        activeChips: [
+          expenseStatusFilter ? `Status: ${expenseStatusFilter === 'paid' ? 'Paid' : 'Unpaid'}` : '',
+          dateRangeChip(expenseDateFrom, expenseDateTo)
+        ],
+        clearAction: 'clear-expense-filters',
+        bodyHtml: `
+          <label class="filter-label">Payment status
+            <select class="select-control" id="expense-status">
+              <option value="" ${expenseStatusFilter === '' ? 'selected' : ''}>All statuses</option>
+              <option value="paid" ${expenseStatusFilter === 'paid' ? 'selected' : ''}>Paid</option>
+              <option value="unpaid" ${expenseStatusFilter === 'unpaid' ? 'selected' : ''}>Unpaid</option>
+            </select>
+          </label>
+          ${dateRangeFilter('expense', expenseDateFrom, expenseDateTo)}
+          ${expenseStatusFilter || expenseDateFrom || expenseDateTo ? `<button type="button" class="button small" data-action="clear-expense-filters">✕ Clear filters</button>` : ''}
+        `
+      })}
       <div class="table-scroll">
         <table class="data-table">
           <thead>
@@ -7526,21 +7658,38 @@ function renderPaymentReport() {
       <div class="toolbar">
         <div class="toolbar-left">
           <label class="search-box"><input id="report-search" placeholder="Search customer, supplier, expense, reference, memo…" value="${esc(reportSearchQuery)}"></label>
-          <select class="select-control" id="report-payment-direction">
-            <option value="" ${!reportPaymentDirectionFilter ? 'selected' : ''}>All Payments (In &amp; Out)</option>
-            <option value="inflow" ${reportPaymentDirectionFilter === 'inflow' ? 'selected' : ''}>↓ Received from Customers</option>
-            <option value="outflow" ${reportPaymentDirectionFilter === 'outflow' ? 'selected' : ''}>↑ Paid out (Suppliers &amp; Expenses)</option>
-          </select>
-          <select class="select-control" id="report-payment-method">
-            <option value="" ${!reportPaymentMethodFilter ? 'selected' : ''}>All Methods</option>
-            <option value="cash" ${reportPaymentMethodFilter === 'cash' ? 'selected' : ''}>Cash</option>
-            <option value="mobile" ${reportPaymentMethodFilter === 'mobile' ? 'selected' : ''}>Mobile Money</option>
-            <option value="bank" ${reportPaymentMethodFilter === 'bank' ? 'selected' : ''}>Bank Transfer</option>
-            <option value="card" ${reportPaymentMethodFilter === 'card' ? 'selected' : ''}>Card</option>
-          </select>
         </div>
         <span class="muted" style="font-size:11px">${filtered.length} of ${records.length} payments</span>
       </div>
+      ${renderCollapsibleFilterBar({
+        key: 'report-payments',
+        title: 'Filter payments',
+        inline: true,
+        activeChips: [
+          reportPaymentDirectionFilter ? (reportPaymentDirectionFilter === 'inflow' ? '↓ Received' : '↑ Paid out') : '',
+          reportPaymentMethodFilter ? `Method: ${reportPaymentMethodFilter}` : ''
+        ],
+        clearAction: 'clear-payment-report-filters',
+        bodyHtml: `
+          <label class="filter-label">Direction
+            <select class="select-control" id="report-payment-direction">
+              <option value="" ${!reportPaymentDirectionFilter ? 'selected' : ''}>All Payments (In &amp; Out)</option>
+              <option value="inflow" ${reportPaymentDirectionFilter === 'inflow' ? 'selected' : ''}>↓ Received from Customers</option>
+              <option value="outflow" ${reportPaymentDirectionFilter === 'outflow' ? 'selected' : ''}>↑ Paid out (Suppliers &amp; Expenses)</option>
+            </select>
+          </label>
+          <label class="filter-label">Payment method
+            <select class="select-control" id="report-payment-method">
+              <option value="" ${!reportPaymentMethodFilter ? 'selected' : ''}>All Methods</option>
+              <option value="cash" ${reportPaymentMethodFilter === 'cash' ? 'selected' : ''}>Cash</option>
+              <option value="mobile" ${reportPaymentMethodFilter === 'mobile' ? 'selected' : ''}>Mobile Money</option>
+              <option value="bank" ${reportPaymentMethodFilter === 'bank' ? 'selected' : ''}>Bank Transfer</option>
+              <option value="card" ${reportPaymentMethodFilter === 'card' ? 'selected' : ''}>Card</option>
+            </select>
+          </label>
+          ${reportPaymentDirectionFilter || reportPaymentMethodFilter ? `<button type="button" class="button small" data-action="clear-payment-report-filters">✕ Clear filters</button>` : ''}
+        `
+      })}
       <div class="table-scroll">
         <table class="data-table">
           <thead>
@@ -9711,8 +9860,34 @@ function handleAction(button) {
       render();
       break;
     }
+    case 'toggle-filter-panel': {
+      const fKey = button.dataset.filterKey;
+      if (fKey) toggleFilterPanel(fKey, button.closest('.collapsible-filter-bar'));
+      break;
+    }
     case 'clear-sales-filters':
       salesStatusFilter = ''; salesPaymentFilter = ''; salesDeliveryFilter = ''; salesDateFrom = ''; salesDateTo = '';
+      render();
+      break;
+    case 'clear-product-filters':
+      inventoryFilter = '';
+      productsPage = 1;
+      render();
+      break;
+    case 'clear-movement-filters':
+      inventoryMovementTypeFilter = '';
+      render();
+      break;
+    case 'clear-purchase-filters':
+      purchaseStatusFilter = ''; purchaseDateFrom = ''; purchaseDateTo = '';
+      render();
+      break;
+    case 'clear-expense-filters':
+      expenseStatusFilter = ''; expenseDateFrom = ''; expenseDateTo = '';
+      render();
+      break;
+    case 'clear-payment-report-filters':
+      reportPaymentDirectionFilter = ''; reportPaymentMethodFilter = '';
       render();
       break;
     case 'new-product': openProductForm(); break;
