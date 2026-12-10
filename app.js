@@ -1401,6 +1401,7 @@ async function handleLogin(form) {
   document.querySelector('.app-shell').hidden = false;
   clearScreenLock();
   startAutoLockWatcher();
+  seedProductStockSnapshot();
   render();
   lastLaunchNoticeBriefingSig = '';
   setTimeout(() => maybeShowLaunchNoticeBoard('login'), 220);
@@ -1409,6 +1410,8 @@ async function handleLogin(form) {
 function logout() {
   stopAutoLockWatcher();
   clearScreenLock();
+  clearLiveNotifications();
+  lastKnownProductStockMap = null;
   clearSavedAuthSession();
   safeSessionRemove(LAST_ACTIVITY_KEY);
   state.currentUserId = '';
@@ -1553,6 +1556,7 @@ function lockScreen(reason = 'inactivity') {
   document.getElementById('app-modal')?.close();
   document.querySelector('.notifications-popover')?.remove();
   document.querySelector('.branch-popover')?.remove();
+  clearLiveNotifications();
   const shell = document.querySelector('.app-shell');
   if (shell) {
     shell.classList.add('is-locked');
@@ -2341,6 +2345,292 @@ function openLaunchNoticeBoardModal(noticesOverride = null, isManualOpen = false
   return true;
 }
 
+// =========================================================
+// Bottom-Right Live Notification Tray (Non-Blocking Real-Time Popups)
+// =========================================================
+let lastKnownProductStockMap = null;
+let lastKnownStockScope = '';
+
+function ensureLiveNotificationStack() {
+  let stack = document.getElementById('live-notif-stack');
+  if (!stack) {
+    stack = document.createElement('aside');
+    stack.id = 'live-notif-stack';
+    stack.className = 'live-notif-stack';
+    stack.setAttribute('aria-live', 'polite');
+    stack.setAttribute('aria-label', 'Live notifications');
+    document.body.appendChild(stack);
+  }
+  return stack;
+}
+
+function clearLiveNotifications() {
+  const stack = document.getElementById('live-notif-stack');
+  if (stack) stack.innerHTML = '';
+}
+
+function dismissLiveNotificationCard(card) {
+  if (!card || card.dataset.closing === '1') return;
+  card.dataset.closing = '1';
+  if (card._timerId) {
+    clearTimeout(card._timerId);
+    card._timerId = null;
+  }
+  card.classList.add('is-closing');
+  setTimeout(() => card.remove(), 220);
+}
+
+function pushLiveNotification({
+  id = '',
+  icon = '🔔',
+  category = 'Live update',
+  title = '',
+  message = '',
+  meta = '',
+  tone = 'info',
+  priority = '',
+  durationMs = 11000,
+  sticky = false,
+  actions = [],
+  playSound = false,
+  soundTone = null,
+  sendOsPush = false
+} = {}) {
+  if (typeof document === 'undefined' || !state?.currentUserId || isScreenLocked()) return null;
+  const settings = getNotificationSettings();
+  if (!settings.enabled) return null;
+
+  const stack = ensureLiveNotificationStack();
+  if (id) {
+    const existing = stack.querySelector(`[data-live-id="${CSS.escape(String(id))}"]`);
+    if (existing) existing.remove();
+  }
+
+  // Keep at most 3 visible live cards so the bottom-right corner always stays tidy
+  const currentCards = [...stack.querySelectorAll('.live-notif-card:not(.is-closing)')];
+  while (currentCards.length >= 3) {
+    const victim = currentCards.find(c => c.dataset.sticky !== '1') || currentCards[0];
+    if (!victim) break;
+    dismissLiveNotificationCard(victim);
+    currentCards.splice(currentCards.indexOf(victim), 1);
+  }
+
+  const card = document.createElement('article');
+  card.className = `live-notif-card tone-${tone}${sticky ? ' is-sticky' : ''}`;
+  if (id) card.dataset.liveId = String(id);
+  if (sticky) card.dataset.sticky = '1';
+
+  const prioPill = priority
+    ? `<span class="notice-priority-pill priority-${esc(priority.toLowerCase())}">${esc(priority)}</span>`
+    : '';
+
+  const actionsHtml = Array.isArray(actions) && actions.length
+    ? `<div class="live-notif-actions">${actions.map((a, idx) => `<button type="button" class="live-notif-btn${a.primary ? ' is-primary' : ''}" data-live-act="${idx}">${esc(a.label)}</button>`).join('')}</div>`
+    : '';
+
+  card.innerHTML = `
+    <div class="live-notif-head">
+      <div class="live-notif-kicker">
+        <span class="live-notif-ico" aria-hidden="true">${icon}</span>
+        <span class="live-notif-cat">${esc(category)}</span>
+        ${prioPill}
+      </div>
+      <div class="live-notif-head-right">
+        ${meta ? `<span class="live-notif-time">${esc(meta)}</span>` : ''}
+        <button type="button" class="live-notif-close" aria-label="Dismiss notification" title="Dismiss">×</button>
+      </div>
+    </div>
+    <div class="live-notif-title">${esc(title)}</div>
+    ${message ? `<p class="live-notif-msg">${esc(message)}</p>` : ''}
+    ${actionsHtml}
+    ${!sticky && durationMs > 0 ? `<div class="live-notif-progress"><span style="animation-duration:${durationMs}ms"></span></div>` : ''}
+  `;
+
+  card.querySelector('.live-notif-close')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    dismissLiveNotificationCard(card);
+  });
+
+  if (Array.isArray(actions)) {
+    card.querySelectorAll('[data-live-act]').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const act = actions[Number(btn.dataset.liveAct)];
+        if (act && typeof act.onClick === 'function') {
+          act.onClick(card);
+        }
+        if (!act || act.keepOpen !== true) {
+          dismissLiveNotificationCard(card);
+        }
+      });
+    });
+  }
+
+  // Auto-dismiss with pause-on-hover so users can comfortably read or click actions
+  if (!sticky && durationMs > 0) {
+    let remaining = durationMs;
+    let startedAt = Date.now();
+    const progBar = card.querySelector('.live-notif-progress > span');
+    const scheduleClose = () => {
+      startedAt = Date.now();
+      card._timerId = setTimeout(() => dismissLiveNotificationCard(card), remaining);
+      if (progBar) progBar.style.animationPlayState = 'running';
+    };
+    card.addEventListener('mouseenter', () => {
+      if (card._timerId) {
+        clearTimeout(card._timerId);
+        card._timerId = null;
+        remaining = Math.max(1200, remaining - (Date.now() - startedAt));
+      }
+      if (progBar) progBar.style.animationPlayState = 'paused';
+    });
+    card.addEventListener('mouseleave', () => {
+      if (card.dataset.closing !== '1' && !card._timerId) scheduleClose();
+    });
+    scheduleClose();
+  }
+
+  stack.appendChild(card);
+  if (typeof window.TideI18n?.applyDomTranslations === 'function') {
+    window.TideI18n.applyDomTranslations(card);
+  }
+
+  if (playSound) {
+    const snd = getNotificationSoundConfig();
+    if (snd.enabled) {
+      playNotificationSound(soundTone || snd.tone);
+    }
+  }
+  if (sendOsPush) {
+    sendBrowserNotification(`${icon} ${title}`, message || category, id || 'tide-live');
+  }
+  return card;
+}
+
+function seedProductStockSnapshot() {
+  const scope = `${typeof getActiveWorkspaceId === 'function' ? getActiveWorkspaceId() : 'ws_primary'}::${activeBranch?.id || 'BR-MAIN'}`;
+  lastKnownStockScope = scope;
+  lastKnownProductStockMap = new Map(
+    (state.products || []).filter(p => p && p.id).map(p => [p.id, Number(p.stock) || 0])
+  );
+}
+
+function checkLiveProductStockChanges() {
+  if (!state?.currentUserId || isScreenLocked()) return;
+  const scope = `${typeof getActiveWorkspaceId === 'function' ? getActiveWorkspaceId() : 'ws_primary'}::${activeBranch?.id || 'BR-MAIN'}`;
+  const prods = (state.products || []).filter(p => p && p.id && p.status !== 'Draft');
+  if (!lastKnownProductStockMap || lastKnownStockScope !== scope) {
+    seedProductStockSnapshot();
+    return;
+  }
+
+  const settings = getNotificationSettings();
+  const nextMap = new Map();
+  const newlyOut = [];
+  const newlyLow = [];
+
+  for (const p of prods) {
+    const cur = Number(p.stock) || 0;
+    const low = Number(p.low) || 0;
+    nextMap.set(p.id, cur);
+    if (!lastKnownProductStockMap.has(p.id)) continue;
+    const prev = lastKnownProductStockMap.get(p.id);
+    if (prev > 0 && cur <= 0) {
+      newlyOut.push(p);
+    } else if (low > 0 && prev > low && cur > 0 && cur <= low) {
+      newlyLow.push(p);
+    }
+  }
+  lastKnownProductStockMap = nextMap;
+
+  if (!settings.enabled || !settings.lowStock) return;
+  const user = currentWorkspaceUser();
+  if (!userHasPermission('dashboard', 'stock-alerts', user) && !canViewPage('inventory', user) && !canViewPage('products', user)) return;
+  const targetPage = canViewPage('products', user) ? 'products' : 'inventory';
+
+  if (newlyOut.length) {
+    const first = newlyOut[0];
+    const extra = newlyOut.length > 1 ? ` (+${newlyOut.length - 1} more)` : '';
+    pushLiveNotification({
+      id: `live-oos:${first.id}`,
+      icon: '⛔',
+      category: 'Live Stock Alert',
+      title: `Out of Stock: ${first.name}${extra}`,
+      message: `${first.name} just reached 0 ${first.unit || 'units'} in stock. Restock soon to avoid missed sales.`,
+      meta: 'Just now',
+      tone: 'danger',
+      priority: 'Urgent',
+      durationMs: 12000,
+      playSound: getNotificationSoundConfig().onOutOfStock,
+      soundTone: 'double',
+      sendOsPush: true,
+      actions: [{ label: 'View Stock', primary: true, onClick: () => setPage(targetPage) }]
+    });
+  } else if (newlyLow.length) {
+    const first = newlyLow[0];
+    const extra = newlyLow.length > 1 ? ` (+${newlyLow.length - 1} more)` : '';
+    pushLiveNotification({
+      id: `live-low:${first.id}`,
+      icon: '▤',
+      category: 'Low Stock Alert',
+      title: `Low Stock: ${first.name}${extra}`,
+      message: `Only ${first.stock} ${first.unit || 'left'} remaining (reorder level: ${first.low}).`,
+      meta: 'Just now',
+      tone: 'warning',
+      durationMs: 10000,
+      actions: [{ label: 'Check Inventory', primary: true, onClick: () => setPage(targetPage) }]
+    });
+  }
+}
+
+function showNoticeLiveCard(notice, extraUnreadCount = 0, playAudio = false, osPush = false) {
+  if (!notice) return null;
+  const prio = (notice.priority || 'General').toLowerCase();
+  const isUrgent = prio === 'urgent';
+  const tone = isUrgent ? 'danger' : (prio === 'important' ? 'warning' : 'info');
+  const actions = [
+    {
+      label: '✓ Mark read',
+      primary: true,
+      onClick: () => {
+        markNoticeReadForUser(notice.id);
+        refreshNotificationIndicator();
+        if (page === 'dashboard') render();
+      }
+    },
+    {
+      label: 'Open Board',
+      onClick: () => {
+        setPage('dashboard');
+        setTimeout(() => document.querySelector('.notice-board-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 120);
+      }
+    }
+  ];
+  if (extraUnreadCount > 0) {
+    actions.push({
+      label: `+${extraUnreadCount} more`,
+      onClick: () => openLaunchNoticeBoardModal(null, true)
+    });
+  }
+
+  return pushLiveNotification({
+    id: `live-notice:${notice.id}`,
+    icon: notice.pinned ? '📌' : (isUrgent ? '🚨' : '📢'),
+    category: 'Notice Board',
+    title: notice.title || 'Team Announcement',
+    message: `${notice.message || ''}${notice.authorName ? ` — ${notice.authorName}` : ''}`,
+    meta: formatNoticeShortTime(notice.publishedAt || notice.createdAt) || 'Now',
+    tone,
+    priority: notice.priority || 'General',
+    durationMs: isUrgent ? 0 : 14000,
+    sticky: isUrgent,
+    playSound: playAudio && getNotificationSoundConfig().onNewNotice,
+    soundTone: isUrgent ? 'double' : null,
+    sendOsPush: osPush,
+    actions
+  });
+}
+
 function maybeShowLaunchNoticeBoard(source = 'boot') {
   if (!state?.currentUserId || isScreenLocked()) return false;
   const settings = getNotificationSettings();
@@ -2350,26 +2640,86 @@ function maybeShowLaunchNoticeBoard(source = 'boot') {
   const pendingAdmin = isWorkspaceAdministrator()
     ? (state.notices || []).filter(n => n && n.status === 'Pending')
     : [];
-  if (!unread.length && !pendingAdmin.length) return false;
 
-  const sig = `${notificationUserScope()}|${unread.map(n => `${n.id}:${getNoticeVersionStamp(n)}`).join(',')}|P:${pendingAdmin.map(n => n.id).join(',')}`;
+  // Also check critical stock/expiry alerts on boot/login for a compact non-blocking briefing
+  const user = currentWorkspaceUser();
+  const canSeeStock = userHasPermission('dashboard', 'stock-alerts', user) || canViewPage('inventory', user) || canViewPage('products', user);
+  const activeProds = canSeeStock ? (state.products || []).filter(p => p && p.status !== 'Draft') : [];
+  const oosCount = settings.lowStock ? activeProds.filter(p => Number(p.stock) <= 0).length : 0;
+  const expCount = settings.expiry ? activeProds.filter(p => getProductExpiryInfo(p).status === 'expired').length : 0;
+  const showCriticalLaunchAlert = (source === 'boot' || source === 'login') && (oosCount > 0 || expCount > 0);
+
+  if (!unread.length && !pendingAdmin.length && !showCriticalLaunchAlert) return false;
+
+  const sig = `${notificationUserScope()}|${unread.map(n => `${n.id}:${getNoticeVersionStamp(n)}`).join(',')}|P:${pendingAdmin.map(n => n.id).join(',')}|C:${oosCount}:${expCount}`;
   if (sig === lastLaunchNoticeBriefingSig) return false;
   lastLaunchNoticeBriefingSig = sig;
 
-  // Record published notice IDs so live stream only triggers on newly arriving notices
   getSortedPublishedNotices().forEach(n => lastSeenPublishedNoticeIds.add(n.id));
 
-  const opened = openLaunchNoticeBoardModal(unread, false);
-  if (opened) {
-    const snd = getNotificationSoundConfig();
-    if (snd.enabled && snd.onNewNotice) {
-      playNotificationSound(unread.some(n => (n.priority || '').toLowerCase() === 'urgent') ? 'double' : snd.tone);
-    }
-    if (unread.length && source === 'cloud-live') {
-      sendBrowserNotification(`📢 ${unread[0].title}`, unread[0].message, `notice-${unread[0].id}`);
-    }
+  let shown = false;
+  const topUnread = unread.slice(0, 2);
+  const overflowCount = Math.max(0, unread.length - topUnread.length);
+  topUnread.forEach((notice, idx) => {
+    const card = showNoticeLiveCard(
+      notice,
+      idx === topUnread.length - 1 ? overflowCount : 0,
+      idx === 0,
+      idx === 0 && source === 'cloud-live'
+    );
+    if (card) shown = true;
+  });
+
+  if (pendingAdmin.length) {
+    pushLiveNotification({
+      id: 'live-notice-pending',
+      icon: '⏳',
+      category: 'Notice Board Approval',
+      title: `${pendingAdmin.length} staff notice${pendingAdmin.length === 1 ? '' : 's'} awaiting approval`,
+      message: pendingAdmin.slice(0, 2).map(n => n.title).join(' · '),
+      meta: 'Pending',
+      tone: 'warning',
+      durationMs: 12000,
+      playSound: !shown && getNotificationSoundConfig().onNewNotice,
+      actions: [
+        {
+          label: 'Review Now',
+          primary: true,
+          onClick: () => {
+            setPage('dashboard');
+            setTimeout(() => document.querySelector('.notice-board-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 120);
+          }
+        }
+      ]
+    });
+    shown = true;
   }
-  return opened;
+
+  if (showCriticalLaunchAlert && !unread.length) {
+    const parts = [];
+    if (oosCount) parts.push(`${oosCount} out of stock`);
+    if (expCount) parts.push(`${expCount} expired`);
+    pushLiveNotification({
+      id: 'live-launch-stock',
+      icon: '⚠',
+      category: 'Inventory Alert',
+      title: `Attention: ${parts.join(' · ')}`,
+      message: 'Review critical inventory items to keep sales running smoothly.',
+      meta: 'Live',
+      tone: 'danger',
+      durationMs: 10000,
+      actions: [
+        {
+          label: 'Open Products',
+          primary: true,
+          onClick: () => setPage(canViewPage('products', user) ? 'products' : 'inventory')
+        }
+      ]
+    });
+    shown = true;
+  }
+
+  return shown;
 }
 
 function playNotificationSound(toneOverride = null, volumeOverride = null) {
@@ -2755,6 +3105,7 @@ function refreshNotificationIndicator() {
   if (!badge) { badge = document.createElement('span'); badge.className = 'notification-count'; button.append(badge); }
   if (badge) badge.textContent = count > 99 ? '99+' : (count ? String(count) : '');
   checkProductAlertSound();
+  checkLiveProductStockChanges();
 }
 
 let activeNotificationTab = 'all';
@@ -8595,7 +8946,7 @@ function renderSettings() {
                 <div class="field">
                   <label><input type="checkbox" id="setting-notif-enabled" name="setting-notif-enabled" ${ns.enabled ? 'checked' : ''}> Enable in-app notifications</label>
                   <div class="sound-triggers-row" style="margin-top:6px">
-                    <label><input type="checkbox" name="setting-notif-launch-notices" ${ns.launchNotices ? 'checked' : ''}> Show Notice Board popup on app launch</label>
+                    <label><input type="checkbox" name="setting-notif-launch-notices" ${ns.launchNotices ? 'checked' : ''}> Show bottom-right Notice Board popups on launch</label>
                     <label><input type="checkbox" name="setting-notif-notices" ${ns.notices ? 'checked' : ''}> Notice Board announcements in bell</label>
                     <label><input type="checkbox" name="setting-notif-lowstock" ${ns.lowStock ? 'checked' : ''}> Out-of-stock &amp; low stock</label>
                     <label><input type="checkbox" name="setting-notif-expiry" ${ns.expiry ? 'checked' : ''}> Expired &amp; expiring soon (≤ 30d)</label>
@@ -8608,7 +8959,7 @@ function renderSettings() {
                   <label>Desktop / OS Push Alerts</label>
                   <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:4px">
                     <button type="button" class="button small" data-action="enable-desktop-notifications" ${perm === 'unsupported' ? 'disabled' : ''}>${esc(desktopLabel)}</button>
-                    <button type="button" class="button small" data-action="open-launch-notices">📢 Preview Notice Popup</button>
+                    <button type="button" class="button small" data-action="open-launch-notices">📢 Preview Live Popup</button>
                   </div>
                   <small class="field-hint" style="margin-top:6px;display:block">When enabled, Tide ERP sends native PC/phone notifications when new team notices or urgent alerts arrive.</small>
                 </div>
@@ -8883,6 +9234,11 @@ function handleRemoteCloudSync(remoteFields, deviceName, changedModules = []) {
   const prevPublishedMap = new Map(
     (state.notices || []).filter(n => n && n.status === 'Published').map(n => [n.id, getNoticeVersionStamp(n)])
   );
+  const prevPendingNoticeIds = new Set((state.notices || []).filter(n => n && n.status === 'Pending').map(n => n.id));
+  const prevOrderIds = new Set((state.orders || []).map(o => o.id));
+  const prevTransferIds = new Set((state.stockTransfers || []).map(t => t.id));
+  const prevExpenseIds = new Set((state.expenses || []).map(e => e.id));
+  const prevPurchaseIds = new Set((state.purchases || []).map(p => p.id));
 
   state = sanitized;
   snapshotCurrentBranch();
@@ -8893,25 +9249,130 @@ function handleRemoteCloudSync(remoteFields, deviceName, changedModules = []) {
   updateConnection();
   render();
 
-  const newlyArrivedNotices = (state.notices || []).filter(n =>
-    n && n.status === 'Published' && prevPublishedMap.get(n.id) !== getNoticeVersionStamp(n) && isNoticeUnreadForUser(n)
-  );
-  if (newlyArrivedNotices.length && state.currentUserId && !isScreenLocked()) {
-    const topNotice = newlyArrivedNotices[0];
-    const snd = getNotificationSoundConfig();
-    if (snd.enabled && snd.onNewNotice) {
-      playNotificationSound((topNotice.priority || '').toLowerCase() === 'urgent' ? 'double' : snd.tone);
+  if (state.currentUserId && !isScreenLocked()) {
+    const devLabel = deviceName || 'another device';
+    // 1. Live Published / Edited Notice Board Announcement
+    const newlyArrivedNotices = (state.notices || []).filter(n =>
+      n && n.status === 'Published' && prevPublishedMap.get(n.id) !== getNoticeVersionStamp(n) && isNoticeUnreadForUser(n)
+    );
+    if (newlyArrivedNotices.length) {
+      showNoticeLiveCard(newlyArrivedNotices[0], Math.max(0, newlyArrivedNotices.length - 1), true, true);
+      return;
     }
-    sendBrowserNotification(`📢 ${topNotice.title}`, topNotice.message, `notice-${topNotice.id}`);
-    if (newlyArrivedNotices.some(n => (n.priority || '').toLowerCase() === 'urgent' || n.pinned)) {
-      maybeShowLaunchNoticeBoard('cloud-live');
-    }
-    toast(`📢 New Notice Board update: ${topNotice.title}`);
-    return;
-  }
 
-  const label = changedModules.length ? changedModules.join(', ').replace(/_/g, ' ') : 'ERP data';
-  toast(`☁️ Live update from ${deviceName || 'another device'} (${label})`);
+    // 2. Live Staff Notice Pending Admin Approval
+    if (isWorkspaceAdministrator()) {
+      const newPendingNotices = (state.notices || []).filter(n => n && n.status === 'Pending' && !prevPendingNoticeIds.has(n.id));
+      if (newPendingNotices.length) {
+        const pn = newPendingNotices[0];
+        pushLiveNotification({
+          id: `live-pending-notice:${pn.id}`,
+          icon: '⏳',
+          category: 'Approval Request',
+          title: pn.title || 'New staff notice submitted',
+          message: `${pn.authorName || 'Staff'} submitted a notice for approval.`,
+          meta: 'Just now',
+          tone: 'warning',
+          durationMs: 12000,
+          playSound: getNotificationSoundConfig().onNewNotice,
+          sendOsPush: true,
+          actions: [{
+            label: 'Review Now',
+            primary: true,
+            onClick: () => {
+              setPage('dashboard');
+              setTimeout(() => document.querySelector('.notice-board-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 120);
+            }
+          }]
+        });
+        return;
+      }
+    }
+
+    // 3. Live Sale / Order from another device
+    const newOrders = (state.orders || []).filter(o => o && o.status !== 'Draft' && !prevOrderIds.has(o.id));
+    if (newOrders.length && (canViewPage('sales') || canViewPage('dashboard'))) {
+      const o = newOrders[0];
+      pushLiveNotification({
+        id: `live-order:${o.id}`,
+        icon: '💰',
+        category: 'Live Sale',
+        title: `${o.id} · ${money(o.total || 0)}`,
+        message: `${o.customer || 'Walk-in customer'} (${o.paymentMethod || 'Cash'}) via ${devLabel}`,
+        meta: 'Just now',
+        tone: 'success',
+        durationMs: 9000,
+        playSound: true,
+        actions: [{ label: 'View Sales', primary: true, onClick: () => setPage('sales') }]
+      });
+      return;
+    }
+
+    // 4. Live Inter-Branch Stock Transfer
+    const newTransfers = (state.stockTransfers || []).filter(t => t && !prevTransferIds.has(t.id));
+    if (newTransfers.length && canViewPage('inventory')) {
+      const tr = newTransfers[0];
+      pushLiveNotification({
+        id: `live-transfer:${tr.id}`,
+        icon: '⇄',
+        category: 'Stock Transfer',
+        title: `${tr.product || 'Stock moved'} (${tr.qty || 0} ${tr.unit || 'units'})`,
+        message: `${tr.fromBranch || 'Branch'} → ${tr.toBranch || 'Branch'} via ${devLabel}`,
+        meta: 'Just now',
+        tone: 'info',
+        durationMs: 10000,
+        actions: [{ label: 'Inventory', primary: true, onClick: () => setPage('inventory') }]
+      });
+      return;
+    }
+
+    // 5. Live Purchase Order or Expense
+    const newPurchases = (state.purchases || []).filter(p => p && !prevPurchaseIds.has(p.id));
+    if (newPurchases.length && canViewPage('purchases')) {
+      const po = newPurchases[0];
+      pushLiveNotification({
+        id: `live-po:${po.id}`,
+        icon: '📦',
+        category: 'Purchase Order',
+        title: `${po.id} · ${po.supplier || 'Supplier'}`,
+        message: `${money(po.total || 0)} recorded via ${devLabel}`,
+        meta: 'Just now',
+        tone: 'info',
+        durationMs: 9000,
+        actions: [{ label: 'Purchases', primary: true, onClick: () => setPage('purchases') }]
+      });
+      return;
+    }
+
+    const newExpenses = (state.expenses || []).filter(e => e && !prevExpenseIds.has(e.id));
+    if (newExpenses.length && canViewPage('expenses')) {
+      const ex = newExpenses[0];
+      pushLiveNotification({
+        id: `live-exp:${ex.id}`,
+        icon: '💸',
+        category: 'Expense Recorded',
+        title: `${ex.purpose || 'Business Expense'} · ${money(ex.amount || 0)}`,
+        message: `${ex.forWhom || 'Payee'} via ${devLabel}`,
+        meta: 'Just now',
+        tone: 'warning',
+        durationMs: 9000,
+        actions: [{ label: 'Expenses', primary: true, onClick: () => setPage('expenses') }]
+      });
+      return;
+    }
+
+    const label = changedModules.length ? changedModules.join(', ').replace(/_/g, ' ') : 'ERP data';
+    pushLiveNotification({
+      id: `live-sync:${label}`,
+      icon: '☁',
+      category: 'Live Sync',
+      title: `Updated from ${devLabel}`,
+      message: `Synced ${label} in real time.`,
+      meta: 'Just now',
+      tone: 'info',
+      durationMs: 5500
+    });
+  }
 }
 
 function openProductForm(product = null) {
@@ -10759,7 +11220,23 @@ function handleAction(button) {
       break;
     }
     case 'open-launch-notices': {
-      openLaunchNoticeBoardModal(null, true);
+      const sample = getUnreadPublishedNotices()[0] || getSortedPublishedNotices()[0];
+      if (sample) {
+        showNoticeLiveCard(sample, 0, true, false);
+      } else {
+        pushLiveNotification({
+          id: 'live-preview-sample',
+          icon: '📢',
+          category: 'Notice Board',
+          title: 'Live bottom-right notifications are active',
+          message: 'Team announcements, live sales, and stock alerts will appear neatly here without blocking your work.',
+          meta: 'Just now',
+          tone: 'info',
+          durationMs: 9000,
+          playSound: true,
+          actions: [{ label: 'Open Board', primary: true, onClick: () => setPage('dashboard') }]
+        });
+      }
       break;
     }
     case 'edit-notice': {
@@ -12931,6 +13408,7 @@ async function initApp() {
     page = hash && pageLabels[hash] ? hash : 'home';
     document.getElementById('auth-gate').hidden = true;
     document.querySelector('.app-shell').hidden = false;
+    seedProductStockSnapshot();
     render();
     updateConnection();
     hideBootSplash();
