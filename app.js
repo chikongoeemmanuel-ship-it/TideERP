@@ -6145,7 +6145,11 @@ function renderProductManagement() {
     <section class="summary-strip">
       <div class="summary-mini"><small>Total Products</small><strong>${state.products.length}</strong></div>
       <div class="summary-mini"><small>Stock Value (at cost)</small><strong>${money(state.products.reduce((sum, p) => sum + p.stock * p.cost, 0))}</strong></div>
-      <div class="summary-mini"><small>Low stock items</small><strong>${state.products.filter(p => p.stock <= p.low && p.status !== 'Draft').length}</strong></div>
+      ${(() => {
+        const oosCount = state.products.filter(p => p.status !== 'Draft' && (Number(p.stock) || 0) <= 0).length;
+        const lowOnlyCount = state.products.filter(p => p.status !== 'Draft' && (Number(p.stock) || 0) > 0 && (Number(p.stock) || 0) <= (Number(p.low) || 0)).length;
+        return `<div class="summary-mini"><small>Out of stock / Low</small><strong style="color:${oosCount > 0 ? '#ef233c' : lowOnlyCount > 0 ? '#d97706' : 'var(--ink)'}">${oosCount} out · ${lowOnlyCount} low</strong></div>`;
+      })()}
       <div class="summary-mini" style="cursor:pointer" data-action="jump-to-expiry" title="Jump to Product Expiration & Management">
         <small>Expiring / Expired</small>
         <strong style="color:${expiredProducts.length > 0 ? '#ef233c' : expiring30Products.length > 0 ? '#f57c00' : 'var(--ink)'}">
@@ -6166,11 +6170,15 @@ function renderProductManagement() {
           <button class="button small danger-action" data-action="bulk-delete-products">Delete selected</button>
         </div>
       </div>
-      ${renderCollapsibleFilterBar({
+      ${(() => {
+        const oosCount = state.products.filter(p => p.status !== 'Draft' && (Number(p.stock) || 0) <= 0).length;
+        const lowOnlyCount = state.products.filter(p => p.status !== 'Draft' && (Number(p.stock) || 0) > 0 && (Number(p.stock) || 0) <= (Number(p.low) || 0)).length;
+        return renderCollapsibleFilterBar({
         key: 'products',
         title: 'Filter products',
         inline: true,
         activeChips: inventoryFilter ? [{
+          out: 'Out of stock',
           low: 'Low stock',
           healthy: 'In stock',
           draft: 'Drafts',
@@ -6184,7 +6192,8 @@ function renderProductManagement() {
           <label class="filter-label">Stock &amp; Expiry
             <select class="select-control" id="inventory-filter">
               <option value="" ${inventoryFilter === '' ? 'selected' : ''}>All products</option>
-              <option value="low" ${inventoryFilter === 'low' ? 'selected' : ''}>Low stock</option>
+              <option value="out" ${inventoryFilter === 'out' ? 'selected' : ''}>Out of stock (${oosCount})</option>
+              <option value="low" ${inventoryFilter === 'low' ? 'selected' : ''}>Low stock (${lowOnlyCount})</option>
               <option value="healthy" ${inventoryFilter === 'healthy' ? 'selected' : ''}>In stock</option>
               <option value="draft" ${inventoryFilter === 'draft' ? 'selected' : ''}>Drafts</option>
               <option value="active" ${inventoryFilter === 'active' ? 'selected' : ''}>Active</option>
@@ -6195,7 +6204,7 @@ function renderProductManagement() {
           </label>
           ${inventoryFilter ? `<button type="button" class="button small" data-action="clear-product-filters">✕ Clear filter</button>` : ''}
         `
-      })}
+      }); })()}
       <div class="table-scroll">
         <table class="data-table">
           <thead>
@@ -6471,6 +6480,15 @@ function renderInventory() {
   return renderInventoryManagement();
 }
 
+function getProductStockStatus(p) {
+  if (!p || p.status === 'Draft') return { key: 'draft', label: 'Draft', pillClass: 'draft', hint: 'Draft product' };
+  const stock = Number(p.stock) || 0;
+  const low = Number(p.low) || 0;
+  if (stock <= 0) return { key: 'out', label: 'Out of stock', pillClass: 'out-of-stock', hint: '0 units available — restock needed' };
+  if (stock <= low) return { key: 'low', label: 'Low stock', pillClass: 'low', hint: `At or below reorder level (≤ ${low})` };
+  return { key: 'active', label: 'Active', pillClass: 'paid', hint: `In stock (above reorder level ${low})` };
+}
+
 function inventoryRowsFiltered() {
   const term = tableQuery.toLowerCase();
   const filter = inventoryFilter || '';
@@ -6478,10 +6496,12 @@ function inventoryRowsFiltered() {
   today.setHours(0, 0, 0, 0);
 
   return state.products.filter(p => {
-    const matches = `${p.id} ${p.name} ${p.category} ${p.unit} ${p.batchNumber || ''} ${p.expiryDate || ''} ${p.status || 'Active'}`.toLowerCase().includes(term);
+    const stockStatus = getProductStockStatus(p);
+    const matches = `${p.id} ${p.name} ${p.category} ${p.unit} ${p.batchNumber || ''} ${p.expiryDate || ''} ${p.status || 'Active'} ${stockStatus.label}`.toLowerCase().includes(term);
     if (!matches) return false;
-    if (filter === 'low') return p.stock <= p.low && p.status !== 'Draft';
-    if (filter === 'healthy') return p.stock > p.low && p.status !== 'Draft';
+    if (filter === 'out') return stockStatus.key === 'out';
+    if (filter === 'low') return stockStatus.key === 'low';
+    if (filter === 'healthy') return stockStatus.key === 'active';
     if (filter === 'draft') return p.status === 'Draft';
     if (filter === 'active') return p.status !== 'Draft';
     if (filter === 'expired') {
@@ -6533,7 +6553,10 @@ function inventoryRows(rows) {
         <td>${money(p.cost)}</td>
         <td><strong>${p.stock} ${esc(p.unit)}</strong></td>
         <td>
-          ${draft ? '<span class="status-pill draft">Draft</span>' : `<span class="status-pill ${p.stock <= p.low ? 'low' : 'paid'}">${p.stock <= p.low ? 'Low stock' : 'Active'}</span>`}
+          ${(() => {
+            const st = getProductStockStatus(p);
+            return `<span class="status-pill ${st.pillClass}" title="${esc(st.hint)}">${esc(st.label)}</span>`;
+          })()}
           ${expiryBadge}
         </td>
         <td>
@@ -12076,7 +12099,7 @@ function handleAction(button) {
     case 'export-inventory':
       downloadCSV('tide-inventory.csv', [
         ['SKU', 'Product', 'Category', 'Price TZS', 'Cost TZS', 'Stock', 'Low stock alert', 'Unit', 'Expiry Date', 'Batch / Lot #', 'Status'],
-        ...sortProducts(state.products).map(p => [p.id, p.name, p.category, p.price, p.cost, p.stock, p.low, p.unit, p.expiryDate || '', p.batchNumber || '', p.status || 'Active'])
+        ...sortProducts(state.products).map(p => [p.id, p.name, p.category, p.price, p.cost, p.stock, p.low, p.unit, p.expiryDate || '', p.batchNumber || '', getProductStockStatus(p).label])
       ]);
       break;
     case 'export-stocktakes': {

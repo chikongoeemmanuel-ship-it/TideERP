@@ -8532,6 +8532,17 @@ b {
   box-shadow: 0 0 0 2px #ffe4cc;
 }
 
+.status-pill.out-of-stock {
+  background: #fdecec !important;
+  color: #c81e1e !important;
+  border: 1.5px solid #f8b4b4 !important;
+}
+
+.status-pill.out-of-stock:before {
+  background: #ef233c !important;
+  box-shadow: 0 0 0 2px #fbd5d5;
+}
+
 /* Summary Cards */
 .summary-mini {
   background: var(--white);
@@ -9741,7 +9752,8 @@ button.hub-fin-card {
 }
 
 :root[data-theme="dark"] .status-pill.overdue,
-:root[data-theme="dark"] .status-pill.critical {
+:root[data-theme="dark"] .status-pill.critical,
+:root[data-theme="dark"] .status-pill.out-of-stock {
   background: #3a1a1a !important;
   color: #fca5a5 !important;
   border-color: #7f2b2b !important;
