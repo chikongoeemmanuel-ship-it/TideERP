@@ -14284,3 +14284,308 @@ tr.row-revoked td strong {
     color: rgba(255, 255, 255, 0.82);
   }
 }
+
+/* =========================================================
+   Upgraded Notification Center & Notice Board Launch Modal
+   ========================================================= */
+.notif-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line, #cbd8e6);
+  background: var(--bg-subtle, #f8fafc);
+}
+
+:root[data-theme="dark"] .notif-tabs {
+  background: rgba(255, 255, 255, 0.03);
+  border-bottom-color: #2b3942;
+}
+
+.notif-tab {
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted, #526a75);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 6px 4px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.notif-tab:hover {
+  background: rgba(15, 23, 42, 0.05);
+}
+
+.notif-tab.active {
+  background: var(--white, #ffffff);
+  color: var(--brand-secondary, #ff6a00);
+  box-shadow: 0 1px 4px rgba(10, 30, 54, 0.08);
+}
+
+:root[data-theme="dark"] .notif-tab.active {
+  background: #222c33;
+  color: var(--brand-secondary, #ff6a00);
+}
+
+.notification-row-wrap {
+  display: flex;
+  align-items: stretch;
+  border-bottom: 1px solid var(--line, #e2e8f0);
+}
+
+.notification-row-wrap:last-child {
+  border-bottom: 0;
+}
+
+.notification-row-wrap .notification-row {
+  flex: 1 1 auto;
+  min-width: 0;
+  border-bottom: 0 !important;
+}
+
+.notif-dismiss-btn {
+  flex: 0 0 32px;
+  border: 0;
+  background: transparent;
+  color: var(--muted, #64748b);
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.notif-dismiss-btn:hover {
+  background: rgba(239, 35, 60, 0.08);
+  color: #ef233c;
+}
+
+.notif-mark-all-btn {
+  font-size: 10.5px !important;
+  padding: 3px 8px !important;
+  min-height: 26px !important;
+}
+
+.notif-popover-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 8px 10px;
+  border-top: 1px solid var(--line, #cbd8e6);
+  background: var(--bg-subtle, #f8fafc);
+  flex-wrap: wrap;
+}
+
+:root[data-theme="dark"] .notif-popover-foot {
+  background: rgba(255, 255, 255, 0.03);
+  border-top-color: #2b3942;
+}
+
+.notif-foot-link {
+  border: 0;
+  background: transparent;
+  color: var(--ink, #1e293b);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 4px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.notif-foot-link:hover {
+  background: rgba(15, 23, 42, 0.06);
+  color: var(--brand-secondary, #ff6a00);
+}
+
+:root[data-theme="dark"] .notif-foot-link {
+  color: #d8e6ed;
+}
+
+:root[data-theme="dark"] .notif-foot-link:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.notice-board-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.notice-unread-dot {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--brand-secondary, #ff6a00);
+  color: #ffffff;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+
+.notice-card.is-unread {
+  border-left: 3px solid var(--brand-secondary, #ff6a00);
+}
+
+/* Notice Board Launch Briefing Modal */
+.launch-notice-modal {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.launch-notice-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.launch-notice-head-copy {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.launch-notice-badge-ico {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: var(--brand-secondary-soft, rgba(255, 106, 0, 0.14));
+  color: var(--brand-secondary, #ff6a00);
+  display: grid;
+  place-items: center;
+  font-size: 19px;
+  flex-shrink: 0;
+}
+
+.launch-notice-head-copy h2 {
+  margin: 0;
+  font-size: 17px;
+}
+
+.launch-notice-head-copy p {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--muted, #64748b);
+}
+
+.launch-notice-pending-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  font-size: 12px;
+}
+
+.launch-notice-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 52vh;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.launch-notice-item {
+  border: 1px solid var(--line, #cbd8e6);
+  border-left: 3px solid var(--brand-secondary, #ff6a00);
+  border-radius: 10px;
+  padding: 11px 13px;
+  background: var(--bg-subtle, #f8fafc);
+  transition: opacity 0.16s ease;
+}
+
+.launch-notice-item.is-urgent {
+  border-left-color: #ef233c;
+  background: rgba(239, 35, 60, 0.04);
+}
+
+.launch-notice-item.is-acknowledged {
+  opacity: 0.55;
+}
+
+:root[data-theme="dark"] .launch-notice-item {
+  background: rgba(255, 255, 255, 0.035);
+  border-color: #31424c;
+}
+
+.launch-notice-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.launch-notice-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 13.5px;
+}
+
+.launch-notice-body {
+  margin: 0 0 8px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+.launch-notice-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--muted, #64748b);
+  flex-wrap: wrap;
+}
+
+.launch-notice-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line, #cbd8e6);
+  flex-wrap: wrap;
+}
+
+.launch-notice-footer-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 760px) {
+  .launch-notice-footer {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+
+  .launch-notice-footer-right {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    width: 100%;
+  }
+
+  .launch-notice-footer .button {
+    width: 100%;
+    justify-content: center;
+  }
+}

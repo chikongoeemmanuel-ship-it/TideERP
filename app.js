@@ -75,17 +75,23 @@ const initialState = {
   receiptWidth: '80mm',
   autoLockMinutes: 20,
   themeColors: { primary: '#0a1e36', secondary: '#ff6a00' },
-  notificationSound: { enabled: true, tone: 'chime', volume: 0.65, onOutOfStock: true, onExpired: true },
+  notificationSound: { enabled: true, tone: 'chime', volume: 0.65, onOutOfStock: true, onExpired: true, onNewNotice: true },
   notices: [],
   productCategories: ['General'],
   measurementUnits: ['Piece', 'Pack', 'Box', 'Kg', 'Litre'],
   productPackages: ['Single', 'Pack', 'Box', 'Carton'],
   notificationSettings: {
     enabled: true,
+    launchNotices: true,
+    notices: true,
     lowStock: true,
+    expiry: true,
     newSales: true,
     duePayments: true,
-    syncFailures: true
+    purchases: true,
+    deliveryIssues: true,
+    syncFailures: true,
+    desktopPush: false
   },
   trashBin: [],
   activityLog: [],
@@ -400,6 +406,7 @@ function canPerformAction(action, element = null) {
   const require = (module, permission) => userHasPermission(module, permission, user);
   switch (action) {
     case 'lock-screen': case 'my-account': case 'new-notice': case 'test-notification-sound':
+    case 'mark-all-notices-read': case 'mark-notice-read': case 'enable-desktop-notifications': case 'open-launch-notices':
     case 'jump-to-expiry': case 'filter-expiry-tab': case 'set-report-tab':
     case 'jump-to-pricelist': case 'toggle-mobile-menu': case 'jump-to-pos-cart':
     case 'apply-date-range': case 'clear-date-range': case 'clear-sales-filters':
@@ -1013,17 +1020,23 @@ function createBlankWorkspaceState({ companyName, branchName = 'Main branch', cu
     receiptWidth: '80mm',
     autoLockMinutes: 20,
     themeColors: { primary: '#0a1e36', secondary: '#ff6a00' },
-    notificationSound: { enabled: true, tone: 'chime', volume: 0.65, onOutOfStock: true, onExpired: true },
+    notificationSound: { enabled: true, tone: 'chime', volume: 0.65, onOutOfStock: true, onExpired: true, onNewNotice: true },
     notices: [],
     productCategories: ['General'],
     measurementUnits: ['Piece', 'Pack', 'Box', 'Kg', 'Litre'],
     productPackages: ['Single', 'Pack', 'Box', 'Carton'],
     notificationSettings: {
       enabled: true,
+      launchNotices: true,
+      notices: true,
       lowStock: true,
+      expiry: true,
       newSales: true,
       duePayments: true,
-      syncFailures: true
+      purchases: true,
+      deliveryIssues: true,
+      syncFailures: true,
+      desktopPush: false
     },
     trashBin: [],
     activityLog: [],
@@ -1389,6 +1402,8 @@ async function handleLogin(form) {
   clearScreenLock();
   startAutoLockWatcher();
   render();
+  lastLaunchNoticeBriefingSig = '';
+  setTimeout(() => maybeShowLaunchNoticeBoard('login'), 220);
 }
 
 function logout() {
@@ -2050,8 +2065,311 @@ function getNotificationSoundConfig() {
     tone: cfg.tone || 'chime',
     volume: Number.isFinite(Number(cfg.volume)) ? Math.max(0.1, Math.min(1, Number(cfg.volume))) : 0.65,
     onOutOfStock: cfg.onOutOfStock !== false,
-    onExpired: cfg.onExpired !== false
+    onExpired: cfg.onExpired !== false,
+    onNewNotice: cfg.onNewNotice !== false
   };
+}
+
+function getNotificationSettings() {
+  const s = state?.notificationSettings || {};
+  return {
+    enabled: s.enabled !== false,
+    launchNotices: s.launchNotices !== false,
+    notices: s.notices !== false,
+    lowStock: s.lowStock !== false,
+    expiry: s.expiry !== false,
+    duePayments: s.duePayments !== false,
+    purchases: s.purchases !== false,
+    deliveryIssues: s.deliveryIssues !== false,
+    syncFailures: s.syncFailures !== false,
+    desktopPush: Boolean(s.desktopPush)
+  };
+}
+
+const READ_NOTICES_KEY_PREFIX = 'tide-erp-read-notices:';
+const DISMISSED_ALERTS_KEY_PREFIX = 'tide-erp-dismissed-alerts:';
+let lastLaunchNoticeBriefingSig = '';
+let lastSeenPublishedNoticeIds = new Set();
+
+function notificationUserScope() {
+  const wsId = typeof getActiveWorkspaceId === 'function' ? getActiveWorkspaceId() : 'ws_primary';
+  const uid = state?.currentUserId || 'anon';
+  return `${wsId}::${uid}`;
+}
+
+function getNoticeVersionStamp(notice) {
+  if (!notice) return '';
+  return String(notice.updatedAt || notice.publishedAt || notice.createdAt || 'v1');
+}
+
+function getReadNoticesMap() {
+  try {
+    const obj = JSON.parse(safeStorageGet(`${READ_NOTICES_KEY_PREFIX}${notificationUserScope()}`) || '{}');
+    return obj && typeof obj === 'object' ? obj : {};
+  } catch { return {}; }
+}
+
+function saveReadNoticesMap(map) {
+  safeStorageSet(`${READ_NOTICES_KEY_PREFIX}${notificationUserScope()}`, JSON.stringify(map || {}));
+}
+
+function isNoticeUnreadForUser(notice) {
+  if (!notice || !notice.id || notice.status !== 'Published') return false;
+  const map = getReadNoticesMap();
+  return map[notice.id] !== getNoticeVersionStamp(notice);
+}
+
+function markNoticeReadForUser(noticeId) {
+  const notice = (state.notices || []).find(n => n && n.id === noticeId);
+  if (!notice) return;
+  const map = getReadNoticesMap();
+  map[notice.id] = getNoticeVersionStamp(notice);
+  saveReadNoticesMap(map);
+}
+
+function markAllPublishedNoticesRead() {
+  const map = getReadNoticesMap();
+  const published = (state.notices || []).filter(n => n && n.status === 'Published' && n.id);
+  published.forEach(n => { map[n.id] = getNoticeVersionStamp(n); });
+  saveReadNoticesMap(map);
+}
+
+function getSortedPublishedNotices() {
+  const priorityRank = { urgent: 3, important: 2, general: 1 };
+  return (state.notices || [])
+    .filter(n => n && n.status === 'Published')
+    .sort((a, b) =>
+      (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0)
+      || (priorityRank[(b.priority || 'general').toLowerCase()] || 1) - (priorityRank[(a.priority || 'general').toLowerCase()] || 1)
+      || String(b.publishedAt || b.createdAt || '').localeCompare(String(a.publishedAt || a.createdAt || ''))
+    );
+}
+
+function getUnreadPublishedNotices() {
+  return getSortedPublishedNotices().filter(n => isNoticeUnreadForUser(n));
+}
+
+function getDismissedAlertsMap() {
+  try {
+    const obj = JSON.parse(safeStorageGet(`${DISMISSED_ALERTS_KEY_PREFIX}${notificationUserScope()}`) || '{}');
+    return obj && typeof obj === 'object' ? obj : {};
+  } catch { return {}; }
+}
+
+function dismissAlertForUser(alertKey, signature) {
+  if (!alertKey) return;
+  const map = getDismissedAlertsMap();
+  map[alertKey] = String(signature || '1');
+  safeStorageSet(`${DISMISSED_ALERTS_KEY_PREFIX}${notificationUserScope()}`, JSON.stringify(map));
+}
+
+function markAllNotificationsRead() {
+  markAllPublishedNoticesRead();
+  const all = notificationItems(true);
+  const map = getDismissedAlertsMap();
+  all.forEach(item => {
+    if (item.category === 'alert' && item.id) {
+      map[item.id] = String(item.sig || '1');
+    }
+  });
+  safeStorageSet(`${DISMISSED_ALERTS_KEY_PREFIX}${notificationUserScope()}`, JSON.stringify(map));
+  refreshNotificationIndicator();
+}
+
+function sendBrowserNotification(title, body, tag = 'tide-erp') {
+  try {
+    if (typeof window === 'undefined' || !('Notification' in window)) return false;
+    if (Notification.permission !== 'granted') return false;
+    if (!getNotificationSettings().desktopPush) return false;
+    const notif = new Notification(title, {
+      body: String(body || '').slice(0, 180),
+      icon: '/icon-192.png',
+      badge: '/icon-192.png',
+      tag,
+      renotify: true
+    });
+    notif.onclick = () => {
+      try { window.focus(); } catch {}
+      notif.close();
+    };
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function requestDesktopNotificationPermission() {
+  if (typeof window === 'undefined' || !('Notification' in window)) {
+    toast('Desktop browser notifications are not supported on this browser');
+    return false;
+  }
+  if (Notification.permission === 'denied') {
+    toast('Notifications are blocked in your browser site settings — allow them in the address bar lock icon');
+    return false;
+  }
+  try {
+    const perm = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
+    if (perm === 'granted') {
+      state.notificationSettings = { ...getNotificationSettings(), desktopPush: true };
+      saveState();
+      sendBrowserNotification('Tide ERP Notifications Active', 'You will now receive real-time alerts for Notice Board updates and critical stock warnings.', 'tide-erp-enabled');
+      toast('🔔 Desktop notifications enabled');
+      return true;
+    }
+    toast('Desktop notifications were not enabled');
+    return false;
+  } catch {
+    toast('Could not request browser notification permission');
+    return false;
+  }
+}
+
+function formatNoticeShortTime(iso) {
+  if (!iso) return '';
+  try {
+    return new Intl.DateTimeFormat('en-TZ', {
+      day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
+      timeZone: 'Africa/Dar_es_Salaam'
+    }).format(new Date(iso));
+  } catch {
+    return String(iso).slice(0, 10);
+  }
+}
+
+function openLaunchNoticeBoardModal(noticesOverride = null, isManualOpen = false) {
+  const modal = document.getElementById('app-modal');
+  const form = document.getElementById('modal-content');
+  if (!modal || !form || !state?.currentUserId) return false;
+  if (!isManualOpen && (isScreenLocked() || modal.open)) return false;
+
+  const isAdmin = isWorkspaceAdministrator();
+  const unreadNotices = Array.isArray(noticesOverride) ? noticesOverride : getUnreadPublishedNotices();
+  const pendingNotices = isAdmin ? (state.notices || []).filter(n => n && n.status === 'Pending') : [];
+  if (!isManualOpen && unreadNotices.length === 0 && pendingNotices.length === 0) return false;
+
+  const displayNotices = unreadNotices.length ? unreadNotices : getSortedPublishedNotices().slice(0, 5);
+  const cardsHtml = displayNotices.length
+    ? displayNotices.map(n => {
+        const prio = (n.priority || 'General').toLowerCase();
+        const unread = isNoticeUnreadForUser(n);
+        return `
+          <article class="launch-notice-item ${n.pinned ? 'is-pinned' : ''} ${prio === 'urgent' ? 'is-urgent' : ''}" data-launch-notice-id="${esc(n.id)}">
+            <div class="launch-notice-top">
+              <div class="launch-notice-title">
+                ${n.pinned ? '<span title="Pinned">📌</span>' : ''}
+                <strong>${esc(n.title)}</strong>
+                <span class="notice-priority-pill priority-${esc(prio)}">${esc(n.priority || 'General')}</span>
+                ${unread ? '<span class="notice-unread-dot" title="New / Unread">NEW</span>' : ''}
+              </div>
+              ${unread ? `<button type="button" class="button small" data-launch-mark-read="${esc(n.id)}">✓ Read</button>` : ''}
+            </div>
+            <p class="launch-notice-body">${esc(n.message)}</p>
+            <div class="launch-notice-meta">
+              <span>${esc(n.authorName || 'Administrator')} (${esc(n.authorRole || 'Staff')})</span>
+              <span>${esc(formatNoticeShortTime(n.publishedAt || n.createdAt))}</span>
+            </div>
+          </article>
+        `;
+      }).join('')
+    : '<div class="notification-empty"><span>📢</span><p>No published announcements yet.</p></div>';
+
+  form.innerHTML = `
+    <div class="launch-notice-modal">
+      <div class="launch-notice-head">
+        <div class="launch-notice-head-copy">
+          <span class="launch-notice-badge-ico" aria-hidden="true">📢</span>
+          <div>
+            <h2>Team Notice Board</h2>
+            <p>${unreadNotices.length ? `${unreadNotices.length} new announcement${unreadNotices.length === 1 ? '' : 's'} for you` : 'Latest team announcements'}${pendingNotices.length ? ` · ⏳ ${pendingNotices.length} awaiting approval` : ''}</p>
+          </div>
+        </div>
+        <button type="button" class="button small" data-launch-action="close" aria-label="Close">✕</button>
+      </div>
+      ${pendingNotices.length ? `
+        <div class="launch-notice-pending-banner">
+          <span>⏳ <strong>${pendingNotices.length}</strong> staff notice${pendingNotices.length === 1 ? '' : 's'} waiting for your approval</span>
+          <button type="button" class="button small primary" data-launch-action="goto-board">Review Now</button>
+        </div>
+      ` : ''}
+      <div class="launch-notice-list">${cardsHtml}</div>
+      <div class="launch-notice-footer">
+        <button type="button" class="button small" data-launch-action="remind-later">Remind me next launch</button>
+        <div class="launch-notice-footer-right">
+          <button type="button" class="button small" data-launch-action="goto-board">Open Notice Board</button>
+          ${unreadNotices.length ? `<button type="button" class="button primary" data-launch-action="mark-all-read">✓ Mark all as read</button>` : `<button type="button" class="button primary" data-launch-action="close">Continue</button>`}
+        </div>
+      </div>
+    </div>
+  `;
+  delete form.dataset.dialogKind;
+
+  form.querySelectorAll('[data-launch-mark-read]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const nid = btn.dataset.launchMarkRead;
+      markNoticeReadForUser(nid);
+      btn.closest('.launch-notice-item')?.classList.add('is-acknowledged');
+      btn.remove();
+      refreshNotificationIndicator();
+      if (page === 'dashboard') render();
+    });
+  });
+
+  form.querySelectorAll('[data-launch-action="close"], [data-launch-action="remind-later"]').forEach(btn => {
+    btn.addEventListener('click', () => modal.close());
+  });
+
+  form.querySelectorAll('[data-launch-action="goto-board"]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      modal.close();
+      setPage('dashboard');
+      setTimeout(() => document.querySelector('.notice-board-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 120);
+    });
+  });
+
+  form.querySelector('[data-launch-action="mark-all-read"]')?.addEventListener('click', () => {
+    markAllPublishedNoticesRead();
+    modal.close();
+    refreshNotificationIndicator();
+    if (page === 'dashboard') render();
+    toast('✓ All Notice Board announcements marked as read');
+  });
+
+  if (typeof window.TideI18n?.applyDomTranslations === 'function') {
+    window.TideI18n.applyDomTranslations(form);
+  }
+  modal.showModal();
+  return true;
+}
+
+function maybeShowLaunchNoticeBoard(source = 'boot') {
+  if (!state?.currentUserId || isScreenLocked()) return false;
+  const settings = getNotificationSettings();
+  if (!settings.enabled || !settings.launchNotices) return false;
+
+  const unread = getUnreadPublishedNotices();
+  const pendingAdmin = isWorkspaceAdministrator()
+    ? (state.notices || []).filter(n => n && n.status === 'Pending')
+    : [];
+  if (!unread.length && !pendingAdmin.length) return false;
+
+  const sig = `${notificationUserScope()}|${unread.map(n => `${n.id}:${getNoticeVersionStamp(n)}`).join(',')}|P:${pendingAdmin.map(n => n.id).join(',')}`;
+  if (sig === lastLaunchNoticeBriefingSig) return false;
+  lastLaunchNoticeBriefingSig = sig;
+
+  // Record published notice IDs so live stream only triggers on newly arriving notices
+  getSortedPublishedNotices().forEach(n => lastSeenPublishedNoticeIds.add(n.id));
+
+  const opened = openLaunchNoticeBoardModal(unread, false);
+  if (opened) {
+    const snd = getNotificationSoundConfig();
+    if (snd.enabled && snd.onNewNotice) {
+      playNotificationSound(unread.some(n => (n.priority || '').toLowerCase() === 'urgent') ? 'double' : snd.tone);
+    }
+    if (unread.length && source === 'cloud-live') {
+      sendBrowserNotification(`📢 ${unread[0].title}`, unread[0].message, `notice-${unread[0].id}`);
+    }
+  }
+  return opened;
 }
 
 function playNotificationSound(toneOverride = null, volumeOverride = null) {
@@ -2199,62 +2517,310 @@ function recordActivity(action, details, reference = '') {
   state.activityLog = state.activityLog.slice(0, 300);
 }
 
-function notificationItems() {
+function notificationItems(includeDismissed = false) {
   const user = currentWorkspaceUser();
+  const settings = getNotificationSettings();
+  if (!settings.enabled) return [];
+
+  const dismissed = includeDismissed ? {} : getDismissedAlertsMap();
   const items = [];
+  const pushAlert = (item) => {
+    if (!includeDismissed && item.id && dismissed[item.id] === String(item.sig || '1')) return;
+    items.push(item);
+  };
+
+  // 1. Notice Board: Unread published announcements (visible to ALL staff & admins!)
+  if (settings.notices) {
+    const unreadNotices = getUnreadPublishedNotices();
+    unreadNotices.forEach(n => {
+      const prio = (n.priority || 'General').toLowerCase();
+      items.push({
+        id: `notice:${n.id}`,
+        noticeId: n.id,
+        category: 'notice',
+        icon: n.pinned ? '📌' : (prio === 'urgent' ? '🚨' : '📢'),
+        title: n.title || 'Team Announcement',
+        detail: `${String(n.message || '').slice(0, 90)}${String(n.message || '').length > 90 ? '…' : ''} · ${n.authorName || 'Admin'}`,
+        page: 'dashboard',
+        tone: prio === 'urgent' ? 'danger' : (prio === 'important' ? 'warning' : 'info'),
+        unread: true,
+        sig: getNoticeVersionStamp(n)
+      });
+    });
+
+    if (isWorkspaceAdministrator()) {
+      const pendingNotices = (state.notices || []).filter(n => n && n.status === 'Pending');
+      if (pendingNotices.length) {
+        items.push({
+          id: 'notice-pending',
+          category: 'notice',
+          icon: '⏳',
+          title: `${pendingNotices.length} notice${pendingNotices.length === 1 ? '' : 's'} awaiting approval`,
+          detail: pendingNotices.slice(0, 2).map(n => n.title).join(' · ') || 'Review team announcements on the Dashboard Notice Board.',
+          page: 'dashboard',
+          tone: 'info',
+          unread: true,
+          sig: pendingNotices.map(n => n.id).sort().join(',')
+        });
+      }
+    }
+  }
+
+  // 2. Stock & Expiry Alerts
   if (userHasPermission('dashboard', 'stock-alerts', user) || canViewPage('inventory', user) || canViewPage('products', user)) {
-    const outOfStock = state.products.filter(product => product.status !== 'Draft' && Number(product.stock) <= 0);
-    if (outOfStock.length) {
-      items.push({ icon: '⛔', title: `${outOfStock.length} out-of-stock product${outOfStock.length === 1 ? '' : 's'}`, detail: outOfStock.slice(0, 3).map(p => p.name).join(' · '), page: canViewPage('products', user) ? 'products' : 'inventory', tone: 'danger' });
+    const activeProds = (state.products || []).filter(product => product && product.status !== 'Draft');
+    if (settings.lowStock) {
+      const outOfStock = activeProds.filter(product => Number(product.stock) <= 0);
+      if (outOfStock.length) {
+        pushAlert({
+          id: 'alert:out-of-stock',
+          category: 'alert',
+          icon: '⛔',
+          title: `${outOfStock.length} out-of-stock product${outOfStock.length === 1 ? '' : 's'}`,
+          detail: outOfStock.slice(0, 3).map(p => p.name).join(' · '),
+          page: canViewPage('products', user) ? 'products' : 'inventory',
+          tone: 'danger',
+          sig: outOfStock.map(p => p.id).sort().join(',')
+        });
+      }
+      const low = activeProds.filter(product => Number(product.stock) > 0 && Number(product.stock) <= Number(product.low));
+      if (low.length) {
+        pushAlert({
+          id: 'alert:low-stock',
+          category: 'alert',
+          icon: '▤',
+          title: `${low.length} low-stock product${low.length === 1 ? '' : 's'}`,
+          detail: low.slice(0, 3).map(product => `${product.name} (${product.stock} left)`).join(' · '),
+          page: canViewPage('inventory', user) ? 'inventory' : 'products',
+          tone: 'warning',
+          sig: low.map(p => `${p.id}:${p.stock}`).sort().join(',')
+        });
+      }
     }
-    const low = state.products.filter(product => product.status !== 'Draft' && Number(product.stock) > 0 && Number(product.stock) <= Number(product.low));
-    if (low.length) items.push({ icon: '▤', title: `${low.length} low-stock product${low.length === 1 ? '' : 's'}`, detail: low.slice(0, 3).map(product => `${product.name} (${product.stock} left)`).join(' · '), page: canViewPage('inventory', user) ? 'inventory' : 'products', tone: 'warning' });
-    const expired = state.products.filter(product => product.status !== 'Draft' && getProductExpiryInfo(product).status === 'expired');
-    if (expired.length) {
-      items.push({ icon: '⚠', title: `${expired.length} expired product${expired.length === 1 ? '' : 's'}`, detail: expired.slice(0, 3).map(p => p.name).join(' · '), page: canViewPage('products', user) ? 'products' : 'inventory', tone: 'danger' });
+    if (settings.expiry) {
+      const expired = activeProds.filter(product => getProductExpiryInfo(product).status === 'expired');
+      if (expired.length) {
+        pushAlert({
+          id: 'alert:expired',
+          category: 'alert',
+          icon: '⚠',
+          title: `${expired.length} expired product${expired.length === 1 ? '' : 's'}`,
+          detail: expired.slice(0, 3).map(p => p.name).join(' · '),
+          page: canViewPage('products', user) ? 'products' : 'inventory',
+          tone: 'danger',
+          sig: expired.map(p => p.id).sort().join(',')
+        });
+      }
+      const expiringSoon = activeProds.filter(product => getProductExpiryInfo(product).status === 'expiring-soon');
+      if (expiringSoon.length) {
+        pushAlert({
+          id: 'alert:expiring-soon',
+          category: 'alert',
+          icon: '⏳',
+          title: `${expiringSoon.length} product${expiringSoon.length === 1 ? '' : 's'} expiring within 30 days`,
+          detail: expiringSoon.slice(0, 3).map(p => p.name).join(' · '),
+          page: canViewPage('products', user) ? 'products' : 'inventory',
+          tone: 'warning',
+          sig: expiringSoon.map(p => p.id).sort().join(',')
+        });
+      }
     }
   }
-  if (isWorkspaceAdministrator()) {
-    const pendingNotices = (state.notices || []).filter(n => n.status === 'Pending');
-    if (pendingNotices.length) {
-      items.push({ icon: '📢', title: `${pendingNotices.length} notice${pendingNotices.length === 1 ? '' : 's'} awaiting approval`, detail: 'Review team announcements on the Dashboard Notice Board.', page: 'dashboard', tone: 'info' });
-    }
-  }
+
+  // 3. Sales Balances & Delivery Discrepancies
   if (canViewPage('sales', user) || canViewPage('accounting', user)) {
-    const due = state.orders.filter(order => order.status !== 'Draft' && Number(order.total) > Number(order.paid || 0));
-    const overdue = due.filter(order => String(order.due || order.date) < today());
-    if (overdue.length) items.push({ icon: '◷', title: `${overdue.length} overdue customer balance${overdue.length === 1 ? '' : 's'}`, detail: `${money(overdue.reduce((sum, order) => sum + Math.max(0, order.total - (order.paid || 0)), 0))} outstanding`, page: canViewPage('sales', user) ? 'sales' : 'accounting', tone: 'danger' });
-    else if (due.length) items.push({ icon: '◷', title: `${due.length} unpaid customer order${due.length === 1 ? '' : 's'}`, detail: `${money(due.reduce((sum, order) => sum + Math.max(0, order.total - (order.paid || 0)), 0))} outstanding`, page: canViewPage('sales', user) ? 'sales' : 'accounting', tone: 'warning' });
+    if (settings.duePayments) {
+      const due = (state.orders || []).filter(order => order.status !== 'Draft' && Number(order.total) > Number(order.paid || 0));
+      const overdue = due.filter(order => String(order.due || order.date) < today());
+      if (overdue.length) {
+        pushAlert({
+          id: 'alert:overdue-customers',
+          category: 'alert',
+          icon: '◷',
+          title: `${overdue.length} overdue customer balance${overdue.length === 1 ? '' : 's'}`,
+          detail: `${money(overdue.reduce((sum, order) => sum + Math.max(0, order.total - (order.paid || 0)), 0))} outstanding`,
+          page: canViewPage('sales', user) ? 'sales' : 'accounting',
+          tone: 'danger',
+          sig: `${overdue.length}:${overdue.map(o => o.id).sort().join(',')}`
+        });
+      } else if (due.length) {
+        pushAlert({
+          id: 'alert:unpaid-orders',
+          category: 'alert',
+          icon: '◷',
+          title: `${due.length} unpaid customer order${due.length === 1 ? '' : 's'}`,
+          detail: `${money(due.reduce((sum, order) => sum + Math.max(0, order.total - (order.paid || 0)), 0))} outstanding`,
+          page: canViewPage('sales', user) ? 'sales' : 'accounting',
+          tone: 'warning',
+          sig: `${due.length}:${due.map(o => o.id).sort().join(',')}`
+        });
+      }
+    }
+    if (settings.deliveryIssues && canViewPage('sales', user)) {
+      const unresolvedMistakes = (state.orders || []).filter(order =>
+        Array.isArray(order.discrepancies) && order.discrepancies.some(d => d.status !== 'Resolved')
+      );
+      if (unresolvedMistakes.length) {
+        pushAlert({
+          id: 'alert:delivery-issues',
+          category: 'alert',
+          icon: '🚚',
+          title: `${unresolvedMistakes.length} order${unresolvedMistakes.length === 1 ? '' : 's'} with delivery mistakes`,
+          detail: unresolvedMistakes.slice(0, 3).map(o => `${o.id} (${o.customer || 'Customer'})`).join(' · '),
+          page: 'sales',
+          tone: 'warning',
+          sig: unresolvedMistakes.map(o => o.id).sort().join(',')
+        });
+      }
+    }
   }
+
+  // 4. Purchases & Supplier Balances
   if (canViewPage('purchases', user)) {
-    const pending = state.purchases.filter(purchase => purchase.status === 'Pending');
-    if (pending.length) items.push({ icon: '⇩', title: `${pending.length} purchase order${pending.length === 1 ? '' : 's'} awaiting receipt`, detail: 'Receive items to update stock.', page: 'purchases', tone: 'info' });
-    const payable = accountOutstandingTotal('Supplier');
-    if (payable && (canViewPage('accounting', user) || canViewPage('suppliers', user))) items.push({ icon: '◈', title: 'Supplier balances outstanding', detail: `${money(payable)} payable`, page: canViewPage('accounting', user) ? 'accounting' : 'purchases', tone: 'warning' });
+    if (settings.purchases) {
+      const pending = (state.purchases || []).filter(purchase => purchase.status === 'Pending');
+      if (pending.length) {
+        pushAlert({
+          id: 'alert:pending-purchases',
+          category: 'alert',
+          icon: '⇩',
+          title: `${pending.length} purchase order${pending.length === 1 ? '' : 's'} awaiting receipt`,
+          detail: 'Receive items to update stock.',
+          page: 'purchases',
+          tone: 'info',
+          sig: pending.map(p => p.id).sort().join(',')
+        });
+      }
+    }
+    if (settings.duePayments) {
+      const payable = accountOutstandingTotal('Supplier');
+      if (payable && (canViewPage('accounting', user) || canViewPage('suppliers', user))) {
+        pushAlert({
+          id: 'alert:supplier-payable',
+          category: 'alert',
+          icon: '◈',
+          title: 'Supplier balances outstanding',
+          detail: `${money(payable)} payable`,
+          page: canViewPage('accounting', user) ? 'accounting' : 'purchases',
+          tone: 'warning',
+          sig: String(Math.round(payable))
+        });
+      }
+    }
   }
+
+  // 5. Unpaid Business Expenses
+  if (settings.duePayments && canViewPage('expenses', user)) {
+    const unpaidExpenses = (state.expenses || []).filter(e => e && !e.paid);
+    if (unpaidExpenses.length) {
+      const unpaidExpTotal = unpaidExpenses.reduce((s, e) => s + (Number(e.amount) || 0), 0);
+      pushAlert({
+        id: 'alert:unpaid-expenses',
+        category: 'alert',
+        icon: '💸',
+        title: `${unpaidExpenses.length} unpaid expense${unpaidExpenses.length === 1 ? '' : 's'}`,
+        detail: `${money(unpaidExpTotal)} pending payment`,
+        page: 'expenses',
+        tone: 'warning',
+        sig: `${unpaidExpenses.length}:${Math.round(unpaidExpTotal)}`
+      });
+    }
+  }
+
+  // 6. Offline Sync Queue
+  if (settings.syncFailures && Array.isArray(state.queue) && state.queue.length > 0) {
+    pushAlert({
+      id: 'alert:offline-queue',
+      category: 'alert',
+      icon: '☁',
+      title: `${state.queue.length} offline sale${state.queue.length === 1 ? '' : 's'} waiting to sync`,
+      detail: navigator.onLine === false ? 'Will sync automatically when back online.' : 'Syncing with cloud…',
+      page: 'sales',
+      tone: 'info',
+      sig: String(state.queue.length)
+    });
+  }
+
   return items;
 }
 
 function refreshNotificationIndicator() {
   const button = document.getElementById('notifications-button');
   if (!button) return;
-  const count = notificationItems().length;
+  const items = notificationItems();
+  const count = items.length;
   button.classList.toggle('has-notifications', count > 0);
   button.setAttribute('aria-label', count ? `Notifications, ${count} item${count === 1 ? '' : 's'}` : 'Notifications');
   let badge = button.querySelector('.notification-count');
   if (!badge) { badge = document.createElement('span'); badge.className = 'notification-count'; button.append(badge); }
-  if (badge) badge.textContent = count ? String(count) : '';
+  if (badge) badge.textContent = count > 99 ? '99+' : (count ? String(count) : '');
   checkProductAlertSound();
 }
 
-function openNotificationsPanel() {
+let activeNotificationTab = 'all';
+function openNotificationsPanel(tabOverride = null) {
   const button = document.getElementById('notifications-button');
   if (!button) return;
+  if (tabOverride) activeNotificationTab = tabOverride;
   document.querySelector('.notifications-popover')?.remove();
   document.querySelector('.branch-popover')?.remove();
+
   const items = notificationItems();
-  const panel = document.createElement('section'); panel.className = 'notifications-popover'; panel.setAttribute('aria-label', 'Notifications');
-  panel.innerHTML = `<div class="topbar-popover-head"><div><strong>Notifications</strong><small>${items.length ? `${items.length} item${items.length === 1 ? '' : 's'} need attention` : 'You’re all caught up'}</small></div><button type="button" class="topbar-popover-close" aria-label="Close notifications">×</button></div>${items.length ? `<div class="notification-list">${items.map((item, index) => `<button type="button" class="notification-row notification-${item.tone}" data-notification-page="${esc(item.page)}"><span class="notification-row-icon">${item.icon}</span><span><strong>${esc(item.title)}</strong><small>${esc(item.detail)}</small></span><span class="notification-arrow">›</span></button>`).join('')}</div>` : '<div class="notification-empty"><span>✓</span><p>No current alerts.</p></div>'}`;
+  const noticeItems = items.filter(i => i.category === 'notice');
+  const alertItems = items.filter(i => i.category !== 'notice');
+  const visibleItems = activeNotificationTab === 'notices'
+    ? noticeItems
+    : activeNotificationTab === 'alerts'
+      ? alertItems
+      : items;
+
+  const settings = getNotificationSettings();
+  const desktopPerm = (typeof window !== 'undefined' && 'Notification' in window) ? Notification.permission : 'unsupported';
+  const desktopActive = desktopPerm === 'granted' && settings.desktopPush;
+
+  const panel = document.createElement('section');
+  panel.className = 'notifications-popover';
+  panel.setAttribute('aria-label', 'Notifications');
+  panel.innerHTML = `
+    <div class="topbar-popover-head">
+      <div>
+        <strong>Notifications</strong>
+        <small>${items.length ? `${items.length} unread item${items.length === 1 ? '' : 's'}` : 'You’re all caught up'}</small>
+      </div>
+      <div style="display:flex;align-items:center;gap:6px">
+        ${items.length ? `<button type="button" class="button small notif-mark-all-btn" data-notif-action="mark-all">✓ Mark all read</button>` : ''}
+        <button type="button" class="topbar-popover-close" aria-label="Close notifications">×</button>
+      </div>
+    </div>
+    <div class="notif-tabs" role="tablist">
+      <button type="button" class="notif-tab ${activeNotificationTab === 'all' ? 'active' : ''}" data-notif-tab="all">All (${items.length})</button>
+      <button type="button" class="notif-tab ${activeNotificationTab === 'notices' ? 'active' : ''}" data-notif-tab="notices">📢 Notices (${noticeItems.length})</button>
+      <button type="button" class="notif-tab ${activeNotificationTab === 'alerts' ? 'active' : ''}" data-notif-tab="alerts">⚠ Alerts (${alertItems.length})</button>
+    </div>
+    ${visibleItems.length ? `
+      <div class="notification-list">
+        ${visibleItems.map((item, idx) => `
+          <div class="notification-row-wrap">
+            <button type="button" class="notification-row notification-${item.tone}" data-notif-idx="${idx}">
+              <span class="notification-row-icon">${item.icon}</span>
+              <span>
+                <strong>${esc(item.title)}</strong>
+                <small>${esc(item.detail)}</small>
+              </span>
+              <span class="notification-arrow">›</span>
+            </button>
+            <button type="button" class="notif-dismiss-btn" data-notif-dismiss="${idx}" title="${item.category === 'notice' ? 'Mark read' : 'Dismiss alert'}" aria-label="Dismiss">×</button>
+          </div>
+        `).join('')}
+      </div>
+    ` : `<div class="notification-empty"><span>✓</span><p>${activeNotificationTab === 'notices' ? 'No unread Notice Board announcements.' : activeNotificationTab === 'alerts' ? 'No active business alerts.' : 'No current alerts.'}</p></div>`}
+    <div class="notif-popover-foot">
+      <button type="button" class="notif-foot-link" data-notif-action="view-notices">📢 Notice Board</button>
+      ${desktopPerm !== 'unsupported' ? `<button type="button" class="notif-foot-link" data-notif-action="desktop-push">${desktopActive ? '🔔 Desktop: On' : '🔕 Enable Desktop'}</button>` : ''}
+      <button type="button" class="notif-foot-link" data-notif-action="settings">⚙ Settings</button>
+    </div>
+  `;
+
   document.body.append(panel);
   const rect = button.getBoundingClientRect();
   if (window.innerWidth <= 760) {
@@ -2279,8 +2845,70 @@ function openNotificationsPanel() {
       });
     }
   }
-  panel.querySelector('.topbar-popover-close').addEventListener('click', () => panel.remove());
-  panel.querySelectorAll('[data-notification-page]').forEach(item => item.addEventListener('click', () => { const target = item.dataset.notificationPage; panel.remove(); setPage(target); }));
+
+  panel.querySelector('.topbar-popover-close')?.addEventListener('click', () => panel.remove());
+  panel.querySelectorAll('[data-notif-tab]').forEach(tabBtn => {
+    tabBtn.addEventListener('click', () => openNotificationsPanel(tabBtn.dataset.notifTab));
+  });
+  panel.querySelector('[data-notif-action="mark-all"]')?.addEventListener('click', () => {
+    markAllNotificationsRead();
+    openNotificationsPanel(activeNotificationTab);
+    if (page === 'dashboard') render();
+    toast('✓ All notifications marked as read');
+  });
+  panel.querySelector('[data-notif-action="view-notices"]')?.addEventListener('click', () => {
+    panel.remove();
+    openLaunchNoticeBoardModal(null, true);
+  });
+  panel.querySelector('[data-notif-action="desktop-push"]')?.addEventListener('click', async () => {
+    if (desktopActive) {
+      state.notificationSettings = { ...getNotificationSettings(), desktopPush: false };
+      saveState();
+      toast('🔕 Desktop notifications paused');
+      openNotificationsPanel(activeNotificationTab);
+    } else {
+      await requestDesktopNotificationPermission();
+      openNotificationsPanel(activeNotificationTab);
+    }
+  });
+  panel.querySelector('[data-notif-action="settings"]')?.addEventListener('click', () => {
+    panel.remove();
+    setPage('settings');
+  });
+
+  panel.querySelectorAll('[data-notif-idx]').forEach(rowBtn => {
+    rowBtn.addEventListener('click', () => {
+      const item = visibleItems[Number(rowBtn.dataset.notifIdx)];
+      if (!item) return;
+      panel.remove();
+      if (item.noticeId) {
+        const notice = (state.notices || []).find(n => n.id === item.noticeId);
+        openLaunchNoticeBoardModal(notice ? [notice] : null, true);
+        return;
+      }
+      setPage(item.page || 'dashboard');
+    });
+  });
+
+  panel.querySelectorAll('[data-notif-dismiss]').forEach(dBtn => {
+    dBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const item = visibleItems[Number(dBtn.dataset.notifDismiss)];
+      if (!item) return;
+      if (item.noticeId) {
+        markNoticeReadForUser(item.noticeId);
+      } else if (item.id) {
+        dismissAlertForUser(item.id, item.sig);
+      }
+      refreshNotificationIndicator();
+      openNotificationsPanel(activeNotificationTab);
+      if (page === 'dashboard') render();
+    });
+  });
+
+  if (typeof window.TideI18n?.applyDomTranslations === 'function') {
+    window.TideI18n.applyDomTranslations(panel);
+  }
 }
 
 function openBranchSwitcherPanel() {
@@ -3313,23 +3941,28 @@ function renderNoticeBoard() {
     }
   };
 
+  const unreadCount = published.filter(n => isNoticeUnreadForUser(n)).length;
+
   const renderPublishedCard = (n) => {
     const priority = (n.priority || 'General').toLowerCase();
+    const isUnread = isNoticeUnreadForUser(n);
     return `
-      <article class="notice-card ${n.pinned ? 'is-pinned' : ''} ${priority === 'urgent' ? 'is-urgent' : ''}">
+      <article class="notice-card ${n.pinned ? 'is-pinned' : ''} ${priority === 'urgent' ? 'is-urgent' : ''} ${isUnread ? 'is-unread' : ''}">
         <div class="notice-card-top">
           <div class="notice-card-heading">
             ${n.pinned ? '<span title="Pinned announcement">📌</span>' : ''}
             <strong>${esc(n.title)}</strong>
             <span class="notice-priority-pill priority-${esc(priority)}">${esc(n.priority || 'General')}</span>
+            ${isUnread ? '<span class="notice-unread-dot">NEW</span>' : ''}
           </div>
-          ${isAdmin ? `
-            <div class="notice-card-actions">
+          <div class="notice-card-actions">
+            ${isUnread ? `<button type="button" class="button small" data-action="mark-notice-read" data-id="${esc(n.id)}" title="Mark announcement as read">✓ Read</button>` : ''}
+            ${isAdmin ? `
               <button type="button" class="button small" data-action="pin-notice" data-id="${esc(n.id)}" title="${n.pinned ? 'Unpin notice' : 'Pin to top'}">${n.pinned ? 'Unpin' : '📌 Pin'}</button>
               <button type="button" class="button small" data-action="edit-notice" data-id="${esc(n.id)}">Edit</button>
               <button type="button" class="button small danger-action" data-action="delete-notice" data-id="${esc(n.id)}">Delete</button>
-            </div>
-          ` : ''}
+            ` : ''}
+          </div>
         </div>
         <p class="notice-card-body">${esc(n.message)}</p>
         <div class="notice-card-meta">
@@ -3376,9 +4009,12 @@ function renderNoticeBoard() {
             <p>${isAdmin ? 'Broadcast announcements to all staff and review team notice requests.' : 'Official announcements from management — submit a notice for administrator approval.'}</p>
           </div>
         </div>
-        <button type="button" class="button primary small" data-action="new-notice">
-          ${isAdmin ? '＋ Post Announcement' : '＋ Submit Notice'}
-        </button>
+          <div class="notice-board-head-actions">
+            ${unreadCount ? `<button type="button" class="button small" data-action="mark-all-notices-read">✓ Mark all read (${unreadCount})</button>` : ''}
+            <button type="button" class="button primary small" data-action="new-notice">
+              ${isAdmin ? '＋ Post Announcement' : '＋ Submit Notice'}
+            </button>
+          </div>
       </div>
       <div class="notice-list">
         ${published.length ? published.map(renderPublishedCard).join('') : '<div class="notice-empty-box">No announcements posted yet. Use the button above to share updates with your team.</div>'}
@@ -7943,17 +8579,45 @@ function renderSettings() {
         </div>
 
         <div class="settings-section">
-          <h2>Notification Sound Alerts</h2>
+          <h2>Notifications &amp; Alert Sounds</h2>
           ${(() => {
             const snd = getNotificationSoundConfig();
+            const ns = getNotificationSettings();
+            const perm = (typeof window !== 'undefined' && 'Notification' in window) ? Notification.permission : 'unsupported';
+            const desktopLabel = perm === 'granted' && ns.desktopPush
+              ? '✓ Desktop alerts active'
+              : perm === 'denied'
+                ? 'Blocked in browser settings'
+                : '🔔 Enable Desktop Alerts';
             return `
-              <p class="panel-subtitle" style="margin:0 0 10px">Play an audible alert when products run out of stock or expire.</p>
+              <p class="panel-subtitle" style="margin:0 0 12px">Control Notice Board launch briefings, notification center categories, desktop alerts, and audible tones.</p>
               <div class="form-grid">
+                <div class="field">
+                  <label><input type="checkbox" id="setting-notif-enabled" name="setting-notif-enabled" ${ns.enabled ? 'checked' : ''}> Enable in-app notifications</label>
+                  <div class="sound-triggers-row" style="margin-top:6px">
+                    <label><input type="checkbox" name="setting-notif-launch-notices" ${ns.launchNotices ? 'checked' : ''}> Show Notice Board popup on app launch</label>
+                    <label><input type="checkbox" name="setting-notif-notices" ${ns.notices ? 'checked' : ''}> Notice Board announcements in bell</label>
+                    <label><input type="checkbox" name="setting-notif-lowstock" ${ns.lowStock ? 'checked' : ''}> Out-of-stock &amp; low stock</label>
+                    <label><input type="checkbox" name="setting-notif-expiry" ${ns.expiry ? 'checked' : ''}> Expired &amp; expiring soon (≤ 30d)</label>
+                    <label><input type="checkbox" name="setting-notif-due" ${ns.duePayments ? 'checked' : ''}> Overdue balances &amp; unpaid expenses</label>
+                    <label><input type="checkbox" name="setting-notif-purchases" ${ns.purchases ? 'checked' : ''}> Pending purchase orders</label>
+                    <label><input type="checkbox" name="setting-notif-delivery" ${ns.deliveryIssues ? 'checked' : ''}> Delivery discrepancies</label>
+                  </div>
+                </div>
+                <div class="field">
+                  <label>Desktop / OS Push Alerts</label>
+                  <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:4px">
+                    <button type="button" class="button small" data-action="enable-desktop-notifications" ${perm === 'unsupported' ? 'disabled' : ''}>${esc(desktopLabel)}</button>
+                    <button type="button" class="button small" data-action="open-launch-notices">📢 Preview Notice Popup</button>
+                  </div>
+                  <small class="field-hint" style="margin-top:6px;display:block">When enabled, Tide ERP sends native PC/phone notifications when new team notices or urgent alerts arrive.</small>
+                </div>
                 <div class="field">
                   <label><input type="checkbox" id="setting-sound-enabled" name="setting-sound-enabled" ${snd.enabled ? 'checked' : ''}> Enable notification sounds</label>
                   <div class="sound-triggers-row">
                     <label><input type="checkbox" name="setting-sound-oos" ${snd.onOutOfStock ? 'checked' : ''}> Out of stock products</label>
                     <label><input type="checkbox" name="setting-sound-expired" ${snd.onExpired ? 'checked' : ''}> Expired products</label>
+                    <label><input type="checkbox" name="setting-sound-notices" ${snd.onNewNotice ? 'checked' : ''}> New Notice Board announcements</label>
                   </div>
                 </div>
                 <div class="field">
@@ -8084,6 +8748,20 @@ function saveCompanySettings(form) {
       applyBrandColors(primaryVal, secondaryVal, true);
     }
   }
+  const notifEnabledEl = form.querySelector('[name="setting-notif-enabled"]');
+  if (notifEnabledEl) {
+    state.notificationSettings = {
+      ...getNotificationSettings(),
+      enabled: notifEnabledEl.checked,
+      launchNotices: form.querySelector('[name="setting-notif-launch-notices"]')?.checked ?? true,
+      notices: form.querySelector('[name="setting-notif-notices"]')?.checked ?? true,
+      lowStock: form.querySelector('[name="setting-notif-lowstock"]')?.checked ?? true,
+      expiry: form.querySelector('[name="setting-notif-expiry"]')?.checked ?? true,
+      duePayments: form.querySelector('[name="setting-notif-due"]')?.checked ?? true,
+      purchases: form.querySelector('[name="setting-notif-purchases"]')?.checked ?? true,
+      deliveryIssues: form.querySelector('[name="setting-notif-delivery"]')?.checked ?? true
+    };
+  }
   const soundEnabledEl = form.querySelector('[name="setting-sound-enabled"]');
   if (soundEnabledEl) {
     const volPct = Number(form.querySelector('[name="setting-sound-volume"]')?.value) || 65;
@@ -8092,7 +8770,8 @@ function saveCompanySettings(form) {
       tone: form.querySelector('[name="setting-sound-tone"]')?.value || 'chime',
       volume: Math.max(0.15, Math.min(1, volPct / 100)),
       onOutOfStock: form.querySelector('[name="setting-sound-oos"]')?.checked ?? true,
-      onExpired: form.querySelector('[name="setting-sound-expired"]')?.checked ?? true
+      onExpired: form.querySelector('[name="setting-sound-expired"]')?.checked ?? true,
+      onNewNotice: form.querySelector('[name="setting-sound-notices"]')?.checked ?? true
     };
   }
   saveState();
@@ -8201,6 +8880,10 @@ function handleRemoteCloudSync(remoteFields, deviceName, changedModules = []) {
     sanitized.branch = activeBranch.name;
   }
 
+  const prevPublishedMap = new Map(
+    (state.notices || []).filter(n => n && n.status === 'Published').map(n => [n.id, getNoticeVersionStamp(n)])
+  );
+
   state = sanitized;
   snapshotCurrentBranch();
   applyBrandColors(state.themeColors?.primary, state.themeColors?.secondary, true);
@@ -8209,6 +8892,23 @@ function handleRemoteCloudSync(remoteFields, deviceName, changedModules = []) {
   refreshNotificationIndicator();
   updateConnection();
   render();
+
+  const newlyArrivedNotices = (state.notices || []).filter(n =>
+    n && n.status === 'Published' && prevPublishedMap.get(n.id) !== getNoticeVersionStamp(n) && isNoticeUnreadForUser(n)
+  );
+  if (newlyArrivedNotices.length && state.currentUserId && !isScreenLocked()) {
+    const topNotice = newlyArrivedNotices[0];
+    const snd = getNotificationSoundConfig();
+    if (snd.enabled && snd.onNewNotice) {
+      playNotificationSound((topNotice.priority || '').toLowerCase() === 'urgent' ? 'double' : snd.tone);
+    }
+    sendBrowserNotification(`📢 ${topNotice.title}`, topNotice.message, `notice-${topNotice.id}`);
+    if (newlyArrivedNotices.some(n => (n.priority || '').toLowerCase() === 'urgent' || n.pinned)) {
+      maybeShowLaunchNoticeBoard('cloud-live');
+    }
+    toast(`📢 New Notice Board update: ${topNotice.title}`);
+    return;
+  }
 
   const label = changedModules.length ? changedModules.join(', ').replace(/_/g, ' ') : 'ERP data';
   toast(`☁️ Live update from ${deviceName || 'another device'} (${label})`);
@@ -9820,9 +10520,11 @@ async function handleDialogSubmit(form) {
         publishedAt: isAdmin ? nowIso : ''
       };
       state.notices.unshift(notice);
+      if (isAdmin) markNoticeReadForUser(notice.id);
       recordActivity(isAdmin ? 'Announcement published' : 'Notice submitted for approval', title, notice.id);
     }
 
+    if (existing) markNoticeReadForUser(existing.id);
     saveState();
     document.getElementById('app-modal')?.close();
     render();
@@ -10037,6 +10739,29 @@ function handleAction(button) {
     case 'lock-screen': lockScreen('manual'); break;
     case 'unlock-switch-account': clearScreenLock(); logout(); break;
     case 'new-notice': openNoticeForm(); break;
+    case 'mark-notice-read': {
+      if (id) markNoticeReadForUser(id);
+      refreshNotificationIndicator();
+      render();
+      break;
+    }
+    case 'mark-all-notices-read': {
+      markAllPublishedNoticesRead();
+      refreshNotificationIndicator();
+      render();
+      toast('✓ All Notice Board announcements marked as read');
+      break;
+    }
+    case 'enable-desktop-notifications': {
+      requestDesktopNotificationPermission().then(() => {
+        if (page === 'settings') render();
+      });
+      break;
+    }
+    case 'open-launch-notices': {
+      openLaunchNoticeBoardModal(null, true);
+      break;
+    }
     case 'edit-notice': {
       if (!isWorkspaceAdministrator()) { toast('Only an Administrator can edit announcements'); break; }
       const notice = (state.notices || []).find(n => n.id === id);
@@ -10050,6 +10775,7 @@ function handleAction(button) {
       notice.status = 'Published';
       notice.approvedBy = currentWorkspaceUser().name || 'Administrator';
       notice.publishedAt = new Date().toISOString();
+      markNoticeReadForUser(notice.id);
       recordActivity('Announcement approved & published', notice.title, notice.id);
       saveState();
       render();
@@ -12216,6 +12942,7 @@ async function initApp() {
       lockScreen(savedLock.reason || 'inactivity');
     } else {
       startAutoLockWatcher(true);
+      setTimeout(() => maybeShowLaunchNoticeBoard('boot'), 260);
     }
   } else {
     stopAutoLockWatcher();
@@ -12283,6 +13010,7 @@ async function initApp() {
         await persistState(state, bootWorkspaceId);
         if (state.currentUserId) {
           render();
+          setTimeout(() => maybeShowLaunchNoticeBoard('cloud-hydrate'), 220);
         }
       }
 
