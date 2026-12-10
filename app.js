@@ -535,7 +535,10 @@ function today() {
 }
 
 function dateLabel(value) {
-  const date = new Date(String(value || today()) + 'T12:00:00Z');
+  const raw = String(value || today()).trim();
+  const isoDay = /^\d{4}-\d{2}-\d{2}/.test(raw) ? raw.slice(0, 10) : today();
+  const date = new Date(isoDay + 'T12:00:00Z');
+  if (Number.isNaN(date.getTime())) return raw || '';
   return new Intl.DateTimeFormat('en-TZ', {
     day: 'numeric', month: 'short', year: 'numeric',
     timeZone: 'Africa/Dar_es_Salaam'
@@ -1706,7 +1709,8 @@ function toast(message) {
   }
   if (!region) return;
   try {
-    if (region.showPopover && !region.matches(':popover-open')) {
+    if (region.showPopover) {
+      if (region.matches(':popover-open')) region.hidePopover();
       region.showPopover();
     }
   } catch { }
@@ -3689,7 +3693,7 @@ function openModal(title, subtitle, content, confirmLabel = 'Save', extraAction 
   if (typeof window.TideI18n?.applyDomTranslations === 'function') {
     window.TideI18n.applyDomTranslations(form);
   }
-  modal.showModal();
+  if (!modal.open) modal.showModal();
 }
 
 /* =========================================================
@@ -3959,7 +3963,8 @@ function openDeleteChoice(button, title, details, keepLabel = 'Delete, keep reco
 }
 
 function inputField(name, label, placeholder = '', type = 'text', required = false, value = '') {
-  return `<div class="field"><label for="${name}">${label}</label><input id="${name}" name="${name}" type="${type}" placeholder="${placeholder}" value="${esc(value)}" ${required ? 'required' : ''}></div>`;
+  const stepAttr = type === 'number' ? ' step="any"' : '';
+  return `<div class="field"><label for="${name}">${label}</label><input id="${name}" name="${name}" type="${type}"${stepAttr} placeholder="${placeholder}" value="${esc(value)}" ${required ? 'required' : ''}></div>`;
 }
 
 function selectField(name, label, options = [], selected = '') {
@@ -9505,16 +9510,30 @@ function openPurchaseForm(existing = null) {
   const activeSuppliers = state.suppliers.filter(supplier => supplier.status !== 'Inactive');
   if ((!products.length || !activeSuppliers.length) && !existing) { toast('Add an active product and supplier before creating a purchase order'); return; }
   const supplierNames = [...new Set([...activeSuppliers.map(p => p.name), ...(existing?.supplier ? [existing.supplier] : [])])];
-  const content = `<div class="form-grid">${selectField('purchase-supplier', 'Supplier', supplierNames, existing?.supplier || supplierNames[0])}${inputField('purchase-date', 'Order date', '', 'date', true, existing?.date || today())}</div><div class="transaction-lines" id="purchase-product-lines"></div>${transactionProductPicker('purchase')}${transactionPaymentSummary('purchase')}${renderAttachmentUploader(existing?.attachments || [], 'purchase')}`;
+  const rawDate = String(existing?.date || today()).trim();
+  const safeDate = /^\d{4}-\d{2}-\d{2}/.test(rawDate) ? rawDate.slice(0, 10) : today();
+  const content = `<div class="form-grid">${selectField('purchase-supplier', 'Supplier', supplierNames, existing?.supplier || supplierNames[0])}${inputField('purchase-date', 'Order date', '', 'date', true, safeDate)}</div><div class="transaction-lines" id="purchase-product-lines"></div>${transactionProductPicker('purchase')}${transactionPaymentSummary('purchase')}${renderAttachmentUploader(existing?.attachments || [], 'purchase')}`;
   openDialog(existing ? 'edit-purchase' : 'new-purchase', 'Purchase order', existing ? `Update ${esc(existing.id)}. Received purchases adjust stock and the supplier account.` : 'Choose the supplier and date, then search to add as many products as needed. Receive the order to update stock.', content, existing ? 'Save changes' : 'Save purchase order');
   const form = document.getElementById('modal-content');
   if (existing) {
     form.dataset.recordId = existing.id;
-    document.getElementById('purchase-discount').value = existing.discount || 0;
-    document.getElementById('purchase-additional').value = existing.additionalCharges || 0;
-    document.getElementById('purchase-paid').value = existing.paid || 0;
-    document.getElementById('purchase-method').value = existing.paymentMethod || 'Cash';
-    seedTransactionLineValues('purchase', existing.lines || [], 'unitCost');
+    const discEl = document.getElementById('purchase-discount');
+    const addEl = document.getElementById('purchase-additional');
+    const paidEl = document.getElementById('purchase-paid');
+    const methodEl = document.getElementById('purchase-method');
+    if (discEl) discEl.value = Number(existing.discount) || 0;
+    if (addEl) addEl.value = Number(existing.additionalCharges) || 0;
+    if (paidEl) paidEl.value = Number(existing.paid) || 0;
+    if (methodEl) {
+      const m = existing.paymentMethod || 'Cash';
+      if (![...methodEl.options].some(o => o.value === m)) {
+        const opt = document.createElement('option');
+        opt.value = m; opt.textContent = m;
+        methodEl.append(opt);
+      }
+      methodEl.value = m;
+    }
+    seedTransactionLineValues('purchase', existing.lines || existing.items || [], 'unitCost');
   }
 }
 
@@ -9723,12 +9742,25 @@ function transactionLineTotals(kind) {
 }
 
 function addTransactionProduct(kind, productId, line = null, silent = false) {
-  const product = state.products.find(item => item.id === productId);
+  let product = state.products.find(item => item.id === productId);
   const host = document.getElementById(`${kind}-product-lines`);
-  if (!product || !host) return;
+  if (!host) return;
+  if (!product) {
+    if (!line) return;
+    // Allow editing existing orders/purchases even if an older product was later deleted from catalog
+    product = {
+      id: productId || line.productId || line.product || 'REMOVED',
+      name: line.product || line.name || productId || 'Removed product',
+      price: Number(line.unitPrice) || 0,
+      cost: Number(line.unitCost) || 0,
+      stock: 0,
+      unit: ''
+    };
+  }
+  const safeProdId = String(product.id);
   // Sales orders preserve each selection as its own line in the order entered.
   // Purchase orders retain their existing behavior of combining repeated products.
-  const existing = kind === 'order' ? null : host.querySelector(`[data-product-id="${CSS.escape(productId)}"]`);
+  const existing = kind === 'order' ? null : host.querySelector(`[data-product-id="${CSS.escape(safeProdId)}"]`);
   let targetRow = existing;
   let updatedQty = 1;
   if (existing) {
@@ -9738,12 +9770,12 @@ function addTransactionProduct(kind, productId, line = null, silent = false) {
   } else {
     if (host.querySelector('.transaction-empty')) host.innerHTML = '';
     const price = kind === 'order' ? Number(product.price) || 0 : Number(product.cost) || 0;
-    const row = document.createElement('div'); row.className = 'transaction-product-line'; row.dataset.productId = product.id;
+    const row = document.createElement('div'); row.className = 'transaction-product-line'; row.dataset.productId = safeProdId;
     const initialQty = Number(line?.qty) > 0 ? Number(line.qty) : 1;
     updatedQty = initialQty;
     const linePrice = line?.[kind === 'order' ? 'unitPrice' : 'unitCost'];
     const initialPrice = Number.isFinite(Number(linePrice)) ? Number(linePrice) : price;
-    row.innerHTML = `<div class="transaction-product-copy"><strong>${esc(product.name)}</strong><small>${esc(product.id)} · Current ${kind === 'order' ? 'price' : 'cost'} ${money(price)} · Stock ${Number(product.stock) || 0} ${esc(product.unit || '')}</small></div><label class="transaction-number"><span>Qty</span><input type="number" min="1" step="1" value="${initialQty}" data-line-qty aria-label="${esc(product.name)} quantity"></label><label class="transaction-number"><span>${kind === 'order' ? 'Unit price' : 'Unit cost'}</span><input type="number" min="0" step="any" value="${initialPrice}" data-line-price aria-label="${esc(product.name)} unit ${kind === 'order' ? 'price' : 'cost'}"></label><strong class="transaction-line-total" data-line-total>${money(initialQty * initialPrice)}</strong><button type="button" class="transaction-remove" data-action="remove-transaction-product" data-kind="${kind}" aria-label="Remove ${esc(product.name)}">×</button>`;
+    row.innerHTML = `<div class="transaction-product-copy"><strong>${esc(product.name)}</strong><small>${esc(safeProdId)} · Current ${kind === 'order' ? 'price' : 'cost'} ${money(price)} · Stock ${Number(product.stock) || 0} ${esc(product.unit || '')}</small></div><label class="transaction-number"><span>Qty</span><input type="number" min="0.01" step="any" value="${initialQty}" data-line-qty aria-label="${esc(product.name)} quantity"></label><label class="transaction-number"><span>${kind === 'order' ? 'Unit price' : 'Unit cost'}</span><input type="number" min="0" step="any" value="${initialPrice}" data-line-price aria-label="${esc(product.name)} unit ${kind === 'order' ? 'price' : 'cost'}"></label><strong class="transaction-line-total" data-line-total>${money(initialQty * initialPrice)}</strong><button type="button" class="transaction-remove" data-action="remove-transaction-product" data-kind="${kind}" aria-label="Remove ${esc(product.name)}">×</button>`;
     host.append(row);
     targetRow = row;
     if (kind !== 'order') {
@@ -9779,18 +9811,22 @@ function seedTransactionLineValues(kind, items, priceKey) {
   }
   const grouped = new Map();
   for (const item of items) {
-    const entry = grouped.get(item.productId) || { qty: 0, value: 0 };
+    if (!item) continue;
+    const key = String(item.productId || item.id || item.product || '');
+    if (!key) continue;
+    const entry = grouped.get(key) || { qty: 0, value: 0, sample: item };
     const qty = Number(item.qty) || 0;
     entry.qty += qty;
     entry.value += qty * (Number(item[priceKey]) || 0);
-    grouped.set(item.productId, entry);
+    grouped.set(key, entry);
   }
   for (const [productId, entry] of grouped) {
-    addTransactionProduct(kind, productId, null, true);
+    addTransactionProduct(kind, productId, entry.sample, true);
     const row = document.querySelector(`#${kind}-product-lines [data-product-id="${CSS.escape(productId)}"]`);
     if (!row) continue;
     row.querySelector('[data-line-qty]').value = entry.qty;
-    row.querySelector('[data-line-price]').value = entry.qty ? entry.value / entry.qty : 0;
+    const avgPrice = entry.qty ? Math.round((entry.value / entry.qty) * 100) / 100 : 0;
+    row.querySelector('[data-line-price]').value = avgPrice;
   }
   updateTransactionLines(kind);
 }
@@ -10659,11 +10695,11 @@ async function handleDialogSubmit(form) {
     if (received && hasReturns) { toast('This purchase has returns recorded, so its original items cannot be edited'); return; }
     const oldQuantities = new Map(); if (received) (purchase.lines || []).forEach(line => oldQuantities.set(line.productId, (oldQuantities.get(line.productId) || 0) + (Number(line.qty) || 0)));
     const newQuantities = new Map(); lines.forEach(line => newQuantities.set(line.productId, (newQuantities.get(line.productId) || 0) + line.qty));
-    if (received) for (const productId of new Set([...oldQuantities.keys(), ...newQuantities.keys()])) { const product = state.products.find(item => item.id === productId); if (!product) { toast('A product on this purchase no longer exists'); return; } if (product.stock + (newQuantities.get(productId) || 0) - (oldQuantities.get(productId) || 0) < 0) { toast(`Cannot reduce ${product.name}; some received stock has already been sold or used`); return; } }
+    if (received) for (const productId of new Set([...oldQuantities.keys(), ...newQuantities.keys()])) { const product = state.products.find(item => item.id === productId); if (!product) continue; if (product.stock + (newQuantities.get(productId) || 0) - (oldQuantities.get(productId) || 0) < 0) { toast(`Cannot reduce ${product.name}; some received stock has already been sold or used`); return; } }
     const updated = purchase || { id: idFor('PO', state.purchases), status: 'Pending' };
     Object.assign(updated, { supplier, date, lines, subtotal: totals.subtotal, discount: totals.discount, additionalCharges: totals.additional, total: totals.total, paid: totals.paid, paymentMethod: method, attachments: structuredClone(currentDraftAttachments) });
     const changedProducts = [];
-    if (received) for (const productId of new Set([...oldQuantities.keys(), ...newQuantities.keys()])) { const product = state.products.find(item => item.id === productId), before = product.stock, delta = (newQuantities.get(productId) || 0) - (oldQuantities.get(productId) || 0); if (!delta) continue; product.stock += delta; changedProducts.push(product); state.stockMovements.unshift({ id: idFor('STK', state.stockMovements), productId, product: product.name, date, before, after: product.stock, delta, reason: `Edited received purchase ${updated.id}`, user: currentWorkspaceUser().name }); }
+    if (received) for (const productId of new Set([...oldQuantities.keys(), ...newQuantities.keys()])) { const product = state.products.find(item => item.id === productId); if (!product) continue; const before = product.stock, delta = (newQuantities.get(productId) || 0) - (oldQuantities.get(productId) || 0); if (!delta) continue; product.stock += delta; changedProducts.push(product); state.stockMovements.unshift({ id: idFor('STK', state.stockMovements), productId, product: product.name, date, before, after: product.stock, delta, reason: `Edited received purchase ${updated.id}`, user: currentWorkspaceUser().name }); }
     removeAccountEntries(entry => ['purchase', 'purchase-payment'].includes(entry.sourceType) && entry.sourceId === updated.id);
     // Only post Supplier payable (Credit) once goods are actually Received (prevents phantom debt on Pending POs)
     if (updated.status === 'Received') {
@@ -12916,6 +12952,21 @@ window.addEventListener('popstate', event => {
     }
   }
 });
+
+document.addEventListener('invalid', event => {
+  if (!event.target?.closest?.('#modal-content')) return;
+  event.preventDefault();
+  const field = event.target;
+  const label = field.closest('.field, .transaction-number')?.querySelector('label, span')?.textContent?.trim()
+    || field.getAttribute('aria-label')
+    || field.name
+    || 'Field';
+  try {
+    field.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    field.focus();
+  } catch {}
+  toast(`⚠️ ${label}: ${field.validationMessage || 'Please enter a valid value'}`);
+}, true);
 
 document.addEventListener('submit', event => {
   if (event.target.id === 'login-form') {
