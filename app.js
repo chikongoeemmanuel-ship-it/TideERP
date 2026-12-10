@@ -503,7 +503,12 @@ function canPerformAction(action, element = null) {
     case 'view-user-activity': return user.isBootstrap || isAdministratorUser(user) || require('users', 'view');
     case 'new-branch': return user.isBootstrap || (isAdministratorUser(user) && require('branches', 'manage'));
     case 'open-branch': return userCanManageAllBranches(user) && require('branches', 'open');
-    case 'select-transaction-product': case 'remove-transaction-product': return element?.dataset?.kind === 'purchase' ? require('purchases', 'create') : require('sales', 'create');
+    case 'select-transaction-product': case 'remove-transaction-product': case 'add-transaction-product-btn': {
+      const txKind = element?.dataset?.kind || (element?.closest?.('#purchase-product-lines') ? 'purchase' : 'order');
+      return txKind === 'purchase'
+        ? (require('purchases', 'create') || require('purchases', 'edit'))
+        : (require('sales', 'create') || require('sales', 'edit'));
+    }
     default: return false;
   }
 }
@@ -9690,7 +9695,7 @@ function openNoticeForm(existing = null) {
 }
 
 function transactionProductPicker(kind) {
-  return `<div class="transaction-product-search"><div class="field"><label for="${kind}-product-search">＋ Add products</label><input id="${kind}-product-search" type="search" autocomplete="off" placeholder="Type a product name, SKU, or category to search and add…" data-transaction-search="${kind}"></div><div class="transaction-suggestions" id="${kind}-product-suggestions" hidden></div></div>`;
+  return `<div class="transaction-product-search"><div class="field"><label for="${kind}-product-search">＋ Add products</label><div class="transaction-search-row"><input id="${kind}-product-search" type="search" autocomplete="off" placeholder="Click to browse or type product name, SKU, or category…" data-transaction-search="${kind}"><button type="button" class="button primary small transaction-add-btn" data-action="add-transaction-product-btn" data-kind="${kind}">＋ Add</button></div></div><div class="transaction-suggestions" id="${kind}-product-suggestions" hidden></div></div>`;
 }
 
 function transactionPaymentSummary(kind) {
@@ -9717,33 +9722,45 @@ function transactionLineTotals(kind) {
   return { lines, subtotal, discount, additional, total, paid, balance };
 }
 
-function addTransactionProduct(kind, productId, line = null) {
+function addTransactionProduct(kind, productId, line = null, silent = false) {
   const product = state.products.find(item => item.id === productId);
   const host = document.getElementById(`${kind}-product-lines`);
   if (!product || !host) return;
   // Sales orders preserve each selection as its own line in the order entered.
   // Purchase orders retain their existing behavior of combining repeated products.
   const existing = kind === 'order' ? null : host.querySelector(`[data-product-id="${CSS.escape(productId)}"]`);
+  let targetRow = existing;
+  let updatedQty = 1;
   if (existing) {
-    const qty = existing.querySelector('[data-line-qty]'); qty.value = (Number(qty.value) || 0) + 1;
+    const qty = existing.querySelector('[data-line-qty]');
+    updatedQty = (Number(qty.value) || 0) + 1;
+    qty.value = updatedQty;
   } else {
     if (host.querySelector('.transaction-empty')) host.innerHTML = '';
     const price = kind === 'order' ? Number(product.price) || 0 : Number(product.cost) || 0;
     const row = document.createElement('div'); row.className = 'transaction-product-line'; row.dataset.productId = product.id;
     const initialQty = Number(line?.qty) > 0 ? Number(line.qty) : 1;
+    updatedQty = initialQty;
     const linePrice = line?.[kind === 'order' ? 'unitPrice' : 'unitCost'];
     const initialPrice = Number.isFinite(Number(linePrice)) ? Number(linePrice) : price;
-    row.innerHTML = `<div class="transaction-product-copy"><strong>${esc(product.name)}</strong><small>${esc(product.id)} · Current ${kind === 'order' ? 'price' : 'cost'} ${money(price)} · Stock ${Number(product.stock) || 0} ${esc(product.unit || '')}</small></div><label class="transaction-number"><span>Qty</span><input type="number" min="1" step="1" value="${initialQty}" data-line-qty aria-label="${esc(product.name)} quantity"></label><label class="transaction-number"><span>${kind === 'order' ? 'Unit price' : 'Unit cost'}</span><input type="number" min="0" step="any" value="${initialPrice}" data-line-price aria-label="${esc(product.name)} unit ${kind === 'order' ? 'price' : 'cost'}"></label><strong class="transaction-line-total" data-line-total>${money(initialQty * initialPrice)}</strong><button type="button" class="transaction-remove" data-action="remove-transaction-product" aria-label="Remove ${esc(product.name)}">×</button>`;
+    row.innerHTML = `<div class="transaction-product-copy"><strong>${esc(product.name)}</strong><small>${esc(product.id)} · Current ${kind === 'order' ? 'price' : 'cost'} ${money(price)} · Stock ${Number(product.stock) || 0} ${esc(product.unit || '')}</small></div><label class="transaction-number"><span>Qty</span><input type="number" min="1" step="1" value="${initialQty}" data-line-qty aria-label="${esc(product.name)} quantity"></label><label class="transaction-number"><span>${kind === 'order' ? 'Unit price' : 'Unit cost'}</span><input type="number" min="0" step="any" value="${initialPrice}" data-line-price aria-label="${esc(product.name)} unit ${kind === 'order' ? 'price' : 'cost'}"></label><strong class="transaction-line-total" data-line-total>${money(initialQty * initialPrice)}</strong><button type="button" class="transaction-remove" data-action="remove-transaction-product" data-kind="${kind}" aria-label="Remove ${esc(product.name)}">×</button>`;
     host.append(row);
+    targetRow = row;
     if (kind !== 'order') {
-      [...host.querySelectorAll('.transaction-product-line')].sort((a, b) => compareProductNames(a.querySelector('.transaction-product-copy strong').textContent, b.querySelector('.transaction-product-copy strong').textContent)).forEach(line => host.append(line));
+      [...host.querySelectorAll('.transaction-product-line')].sort((a, b) => compareProductNames(a.querySelector('.transaction-product-copy strong').textContent, b.querySelector('.transaction-product-copy strong').textContent)).forEach(lineEl => host.append(lineEl));
     }
   }
   const search = document.getElementById(`${kind}-product-search`), suggestions = document.getElementById(`${kind}-product-suggestions`);
-  if (search) { search.value = ''; search.focus(); }
+  if (!silent && search) { search.value = ''; search.focus(); }
   if (suggestions) { suggestions.hidden = true; suggestions.innerHTML = ''; }
-  host.scrollTop = host.scrollHeight;
   updateTransactionLines(kind);
+  if (!silent && targetRow) {
+    targetRow.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    targetRow.classList.remove('is-just-added');
+    void targetRow.offsetWidth;
+    targetRow.classList.add('is-just-added');
+    toast(existing ? `✓ ${product.name} qty updated to ${updatedQty}` : `✓ Added "${product.name}"`);
+  }
 }
 
 function updateTransactionLines(kind) {
@@ -9756,7 +9773,7 @@ function updateTransactionLines(kind) {
 
 function seedTransactionLineValues(kind, items, priceKey) {
   if (kind === 'order') {
-    for (const item of items) addTransactionProduct(kind, item.productId, item);
+    for (const item of items) addTransactionProduct(kind, item.productId, item, true);
     updateTransactionLines(kind);
     return;
   }
@@ -9769,7 +9786,7 @@ function seedTransactionLineValues(kind, items, priceKey) {
     grouped.set(item.productId, entry);
   }
   for (const [productId, entry] of grouped) {
-    addTransactionProduct(kind, productId);
+    addTransactionProduct(kind, productId, null, true);
     const row = document.querySelector(`#${kind}-product-lines [data-product-id="${CSS.escape(productId)}"]`);
     if (!row) continue;
     row.querySelector('[data-line-qty]').value = entry.qty;
@@ -9778,12 +9795,34 @@ function seedTransactionLineValues(kind, items, priceKey) {
   updateTransactionLines(kind);
 }
 
-function renderTransactionSuggestions(kind, term) {
+function getMatchingTransactionProducts(kind, term) {
+  const query = String(term || '').trim().toLocaleLowerCase();
+  const all = activeProducts();
+  if (!query) {
+    // When empty on purchases, prioritize Out of stock & Low stock items first for quick restocking
+    const ranked = kind === 'purchase'
+      ? [...all].sort((a, b) => {
+          const rank = p => (Number(p.stock) || 0) <= 0 ? 0 : (Number(p.stock) || 0) <= (Number(p.low) || 0) ? 1 : 2;
+          return rank(a) - rank(b) || compareProductNames(a.name, b.name);
+        })
+      : all;
+    return ranked.slice(0, 15);
+  }
+  return all.filter(product => {
+    const hay = `${product.name || ''} ${product.id || ''} ${product.sku || ''} ${product.category || ''} ${product.batchNumber || ''}`.toLocaleLowerCase();
+    return hay.includes(query);
+  }).slice(0, 15);
+}
+
+function renderTransactionSuggestions(kind, term, showWhenEmpty = false) {
   const target = document.getElementById(`${kind}-product-suggestions`); if (!target) return;
-  const query = term.trim().toLocaleLowerCase();
-  if (!query) { target.hidden = true; target.innerHTML = ''; return; }
-  const matches = activeProducts().filter(product => `${product.name} ${product.id} ${product.category}`.toLocaleLowerCase().includes(query)).slice(0, 8);
-  target.innerHTML = matches.length ? matches.map(product => `<button type="button" class="transaction-suggestion" data-action="select-transaction-product" data-kind="${kind}" data-id="${esc(product.id)}"><span><strong>${esc(product.name)}</strong><small>${esc(product.id)} · ${esc(product.category)} · Stock ${Number(product.stock) || 0}</small></span><b>${money(kind === 'order' ? product.price : product.cost)}</b></button>`).join('') : '<div class="transaction-empty">No matching products</div>';
+  const query = String(term || '').trim();
+  if (!query && !showWhenEmpty) { target.hidden = true; target.innerHTML = ''; return; }
+  const matches = getMatchingTransactionProducts(kind, query);
+  target.innerHTML = matches.length ? matches.map(product => {
+    const st = getProductStockStatus(product);
+    return `<button type="button" class="transaction-suggestion" data-action="select-transaction-product" data-kind="${kind}" data-id="${esc(product.id)}"><span><strong>${esc(product.name)}</strong><small>${esc(product.sku || product.id)} · ${esc(product.category || 'General')} · Stock ${Number(product.stock) || 0} (${esc(st.label)})</small></span><span class="transaction-suggestion-right"><b>${money(kind === 'order' ? product.price : product.cost)}</b><em class="transaction-add-pill">＋ Add</em></span></button>`;
+  }).join('') : '<div class="transaction-empty">No matching products found — check spelling or add the product under Products first.</div>';
   target.hidden = false;
 }
 
@@ -11170,6 +11209,24 @@ function handleAction(button) {
     case 'new-purchase': openPurchaseForm(); break;
     case 'edit-purchase': { const purchase = state.purchases.find(item => item.id === id); if (purchase) openPurchaseForm(purchase); break; }
     case 'select-transaction-product': addTransactionProduct(button.dataset.kind, button.dataset.id); break;
+    case 'add-transaction-product-btn': {
+      const txKind = button.dataset.kind || 'purchase';
+      const searchEl = document.getElementById(`${txKind}-product-search`);
+      const q = (searchEl?.value || '').trim();
+      if (!q) {
+        renderTransactionSuggestions(txKind, '', true);
+        searchEl?.focus();
+        break;
+      }
+      const matches = getMatchingTransactionProducts(txKind, q);
+      if (matches.length) {
+        addTransactionProduct(txKind, matches[0].id);
+      } else {
+        renderTransactionSuggestions(txKind, q, true);
+        toast('No matching product found');
+      }
+      break;
+    }
     case 'remove-transaction-product': {
       const host = button.closest('.transaction-product-line')?.parentElement;
       const kind = host?.id === 'order-product-lines' ? 'order' : 'purchase';
@@ -12716,6 +12773,9 @@ document.addEventListener('click', event => {
     const sr = document.getElementById('stocktake-search-results');
     if (sr) sr.hidden = true;
   }
+  if (!event.target.closest('.transaction-product-search')) {
+    document.querySelectorAll('.transaction-suggestions').forEach(el => { el.hidden = true; });
+  }
   const nav = event.target.closest('[data-page]');
   if (nav) {
     event.preventDefault();
@@ -12810,7 +12870,31 @@ document.addEventListener('click', event => {
   }
 });
 
+document.addEventListener('focusin', event => {
+  const searchKind = event.target?.dataset?.transactionSearch;
+  if (searchKind) renderTransactionSuggestions(searchKind, event.target.value, true);
+});
+
 document.addEventListener('keydown', event => {
+  const txSearchKind = event.target?.dataset?.transactionSearch;
+  if (txSearchKind) {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      const q = (event.target.value || '').trim();
+      const matches = getMatchingTransactionProducts(txSearchKind, q);
+      if (q && matches.length) {
+        addTransactionProduct(txSearchKind, matches[0].id);
+      } else {
+        renderTransactionSuggestions(txSearchKind, q, true);
+      }
+      return;
+    }
+    if (event.key === 'Escape') {
+      const sug = document.getElementById(`${txSearchKind}-product-suggestions`);
+      if (sug) sug.hidden = true;
+      return;
+    }
+  }
   if (event.key === 'Enter' || event.key === ' ') {
     const nav = event.target.closest('[data-page]');
     if (nav && nav.tagName !== 'BUTTON' && nav.tagName !== 'A' && nav.tagName !== 'INPUT' && nav.tagName !== 'TEXTAREA') {
@@ -12860,7 +12944,7 @@ document.addEventListener('submit', event => {
 
 document.addEventListener('input', event => {
   const searchKind = event.target.dataset.transactionSearch;
-  if (searchKind) renderTransactionSuggestions(searchKind, event.target.value);
+  if (searchKind) renderTransactionSuggestions(searchKind, event.target.value, true);
   const lineHost = event.target.closest('#order-product-lines, #purchase-product-lines');
   if (lineHost) updateTransactionLines(lineHost.id.startsWith('order-') ? 'order' : 'purchase');
   const summary = event.target.closest('[data-transaction-summary]');
