@@ -407,7 +407,7 @@ function canPerformAction(action, element = null) {
   switch (action) {
     case 'lock-screen': case 'my-account': case 'new-notice': case 'test-notification-sound':
     case 'mark-all-notices-read': case 'mark-notice-read': case 'enable-desktop-notifications': case 'open-launch-notices':
-    case 'jump-to-expiry': case 'filter-expiry-tab': case 'set-report-tab':
+    case 'jump-to-expiry': case 'filter-expiry-tab': case 'set-report-tab': case 'set-dashboard-range':
     case 'jump-to-pricelist': case 'toggle-mobile-menu': case 'jump-to-pos-cart':
     case 'apply-date-range': case 'clear-date-range': case 'clear-sales-filters':
     case 'toggle-filter-panel': case 'clear-product-filters': case 'clear-movement-filters':
@@ -4214,63 +4214,243 @@ function metric(label, value, icon, foot, trend = 'up') {
   return `<article class="metric-card"><div class="metric-top"><span>${label}</span><span class="metric-icon">${icon}</span></div><div class="metric-value">${value}</div><div class="metric-foot"><span class="${trend}">${foot.split(' · ')[0]}</span> · ${foot.split(' · ')[1] || ''}</div></article>`;
 }
 
-function dashboardSales(range = dashboardRange) {
+function dashboardRangeWindow(range = dashboardRange) {
   const end = today();
+  if (range === 'All time') return { start: '', end, count: 0 };
   const count = range === 'Today' ? 1 : range === 'This week' ? 7 : 30;
   const startDate = new Date(end + 'T12:00:00Z');
   startDate.setUTCDate(startDate.getUTCDate() - count + 1);
-  const start = startDate.toISOString().slice(0, 10);
-  return state.sales.filter(s => s.date >= start && s.date <= end);
+  return { start: startDate.toISOString().slice(0, 10), end, count };
+}
+
+function allFinalizedSales() {
+  const rows = typeof salesOrderRows === 'function' ? salesOrderRows() : (state.sales || []);
+  return rows.filter(r => r && r.status !== 'Draft' && r.status !== 'Cancelled');
+}
+
+function dashboardSales(range = dashboardRange) {
+  const { start, end } = dashboardRangeWindow(range);
+  return allFinalizedSales().filter(r => {
+    const day = String(r.date || '').slice(0, 10);
+    if (!day) return false;
+    if (!start) return true;
+    return day >= start && day <= end;
+  });
+}
+
+function dashboardOutflows(range = dashboardRange) {
+  const { start, end } = dashboardRangeWindow(range);
+  const inRange = (rawDate) => {
+    const day = String(rawDate || '').slice(0, 10);
+    if (!day) return false;
+    if (!start) return true;
+    return day >= start && day <= end;
+  };
+  const purchases = (state.purchases || [])
+    .filter(p => p && p.status !== 'Draft' && p.status !== 'Cancelled' && inRange(p.date))
+    .map(p => ({ date: String(p.date || '').slice(0, 10), amount: Number(p.total) || 0, kind: 'purchase' }));
+  const expenses = (state.expenses || [])
+    .filter(e => e && inRange(e.date))
+    .map(e => ({ date: String(e.date || '').slice(0, 10), amount: Number(e.amount || e.total) || 0, kind: 'expense' }));
+  return [...purchases, ...expenses];
+}
+
+function compactAxisAmount(val) {
+  const n = Number(val) || 0;
+  if (n >= 1000000) return `${(n / 1000000).toFixed(n >= 10000000 ? 0 : 1)}M`;
+  if (n >= 1000) return `${Math.round(n / 1000)}k`;
+  return String(Math.round(n));
 }
 
 function barChart(range = dashboardRange) {
-  const count = range === 'Today' ? 1 : range === 'This week' ? 7 : 30;
-  const end = today();
-  const endDate = new Date(end + 'T12:00:00Z');
-  const days = Array.from({ length: count }, (_, i) => {
-    const d = new Date(endDate);
-    d.setUTCDate(d.getUTCDate() - (count - 1 - i));
-    const key = d.toISOString().slice(0, 10);
-    return {
-      date: key,
-      label: count > 7 ? String(Number(key.slice(8))) : new Intl.DateTimeFormat('en-TZ', { day: 'numeric', month: 'short', timeZone: 'Africa/Dar_es_Salaam' }).format(d),
-      value: state.sales.filter(s => s.date === key).reduce((sum, s) => sum + s.total, 0)
+  const salesRows = dashboardSales(range);
+  const outflowRows = dashboardOutflows(range);
+  const totalSales = salesRows.reduce((sum, s) => sum + (Number(s.total) || 0), 0);
+  const totalOutflow = outflowRows.reduce((sum, o) => sum + (Number(o.amount) || 0), 0);
+
+  let buckets = [];
+  if (range === 'All time') {
+    // Group by YYYY-MM (up to last 12 active months)
+    const monthMap = new Map();
+    const ensureMonth = (ym) => {
+      if (!monthMap.has(ym)) {
+        const d = new Date(`${ym}-15T12:00:00Z`);
+        const lbl = Number.isNaN(d.getTime())
+          ? ym
+          : new Intl.DateTimeFormat('en-TZ', { month: 'short', year: '2-digit', timeZone: 'Africa/Dar_es_Salaam' }).format(d);
+        monthMap.set(ym, { key: ym, label: lbl, fullLabel: lbl, sales: 0, count: 0, outflow: 0 });
+      }
+      return monthMap.get(ym);
     };
-  });
-  const max = Math.max(1, ...days.map(d => d.value));
-  const ceiling = Math.ceil(max / 50000) * 50000 || 50000;
-  const width = Math.min(32, 550 / count * .55);
-  const gap = 550 / count;
-  const bars = days.map((d, i) => {
-    const x = 56 + i * gap + Math.max(0, (gap - width) / 2);
-    const h = Math.max(d.value ? 4 : 0, d.value / ceiling * 140);
-    const show = count <= 7 || i % 5 === 0 || i === count - 1;
-    return `<rect class="chart-bar ${i % 2 ? 'alt' : ''}" x="${x}" y="${166 - h}" width="${width}" height="${h}" rx="4"><title>${esc(d.label)} · ${money(d.value)}</title></rect>${show ? `<text class="chart-label" x="${x - 3}" y="190">${esc(d.label)}</text>` : ''}`;
+    salesRows.forEach(s => {
+      const ym = String(s.date || '').slice(0, 7);
+      if (!/^\d{4}-\d{2}$/.test(ym)) return;
+      const b = ensureMonth(ym);
+      b.sales += Number(s.total) || 0;
+      b.count += 1;
+    });
+    outflowRows.forEach(o => {
+      const ym = String(o.date || '').slice(0, 7);
+      if (!/^\d{4}-\d{2}$/.test(ym)) return;
+      const b = ensureMonth(ym);
+      b.outflow += Number(o.amount) || 0;
+    });
+    buckets = [...monthMap.values()].sort((a, b) => a.key.localeCompare(b.key)).slice(-12);
+  } else {
+    const count = range === 'Today' ? 1 : range === 'This week' ? 7 : 30;
+    const endDate = new Date(today() + 'T12:00:00Z');
+    buckets = Array.from({ length: count }, (_, i) => {
+      const d = new Date(endDate);
+      d.setUTCDate(d.getUTCDate() - (count - 1 - i));
+      const key = d.toISOString().slice(0, 10);
+      const daySales = salesRows.filter(s => String(s.date || '').slice(0, 10) === key);
+      const dayOutflows = outflowRows.filter(o => o.date === key);
+      const fullLabel = new Intl.DateTimeFormat('en-TZ', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Africa/Dar_es_Salaam' }).format(d);
+      const shortLabel = count === 1
+        ? 'Today'
+        : count <= 7
+          ? new Intl.DateTimeFormat('en-TZ', { weekday: 'short', day: 'numeric', timeZone: 'Africa/Dar_es_Salaam' }).format(d)
+          : String(Number(key.slice(8)));
+      return {
+        key,
+        label: shortLabel,
+        fullLabel,
+        sales: daySales.reduce((sum, s) => sum + (Number(s.total) || 0), 0),
+        count: daySales.length,
+        outflow: dayOutflows.reduce((sum, o) => sum + (Number(o.amount) || 0), 0)
+      };
+    });
+  }
+
+  const allTimeCount = allFinalizedSales().length;
+  if (totalSales === 0 && totalOutflow === 0) {
+    return `
+      <div class="dash-chart-empty">
+        <div class="dash-chart-empty-ico">📊</div>
+        <strong>No recorded sales or expenses for ${esc(range.toLowerCase())}</strong>
+        <p>${allTimeCount > 0 ? `You have ${allTimeCount} recorded sale${allTimeCount === 1 ? '' : 's'} across earlier dates.` : 'Complete a POS sale or create a sales order to see live daily performance here.'}</p>
+        <div class="dash-chart-empty-actions">
+          ${allTimeCount > 0 && range !== 'All time' ? `<button type="button" class="button small primary" data-action="set-dashboard-range" data-range="All time">View All time (${allTimeCount} sales)</button>` : ''}
+          ${canPerformAction('new-order') ? `<button type="button" class="button small" data-action="new-order">＋ New sale</button>` : ''}
+        </div>
+      </div>
+    `;
+  }
+
+  const maxVal = Math.max(1, ...buckets.map(b => Math.max(b.sales, b.outflow)));
+  const stepUnit = maxVal >= 5000000 ? 1000000 : maxVal >= 500000 ? 100000 : maxVal >= 50000 ? 25000 : maxVal >= 10000 ? 5000 : 1000;
+  const ceiling = Math.max(stepUnit, Math.ceil(maxVal / stepUnit) * stepUnit);
+  const peakBucket = buckets.reduce((best, b) => (b.sales > best.sales ? b : best), buckets[0]);
+  const activeDays = buckets.filter(b => b.sales > 0).length;
+  const avgActive = activeDays ? Math.round(totalSales / activeDays) : 0;
+
+  const isDense = buckets.length > 14;
+  const colsHtml = buckets.map((b, idx) => {
+    const sPct = b.sales > 0 ? Math.max(3, Math.round((b.sales / ceiling) * 1000) / 10) : 0;
+    const oPct = b.outflow > 0 ? Math.max(3, Math.round((b.outflow / ceiling) * 1000) / 10) : 0;
+    const showLabel = !isDense || idx === 0 || idx === buckets.length - 1 || idx % 5 === 0 || b === peakBucket;
+    const net = b.sales - b.outflow;
+    return `
+      <div class="dash-col ${b.sales === 0 && b.outflow === 0 ? 'is-zero' : ''}" tabindex="0" role="group" aria-label="${esc(b.fullLabel)}: Sales ${money(b.sales)}, Outflows ${money(b.outflow)}">
+        <div class="dash-col-tooltip">
+          <strong>${esc(b.fullLabel)}</strong>
+          <div><span class="dot-sales"></span>Sales: <b>${money(b.sales)}</b> <small>(${b.count})</small></div>
+          <div><span class="dot-outflow"></span>Outflow: <b>${money(b.outflow)}</b></div>
+          <div class="tip-net ${net >= 0 ? 'is-pos' : 'is-neg'}">Net: ${net < 0 ? '− ' : '+ '}${money(Math.abs(net))}</div>
+        </div>
+        <div class="dash-col-bars">
+          <span class="dash-bar bar-sales" style="height:${sPct}%"></span>
+          <span class="dash-bar bar-outflow" style="height:${oPct}%"></span>
+        </div>
+        <span class="dash-col-lbl">${showLabel ? esc(b.label) : ''}</span>
+      </div>
+    `;
   }).join('');
-  return `<div class="chart-area"><svg viewBox="0 0 620 210" preserveAspectRatio="none" role="img" aria-label="Daily sales"><line class="chart-gridline" x1="55" y1="22" x2="610" y2="22"/><line class="chart-gridline" x1="55" y1="70" x2="610" y2="70"/><line class="chart-gridline" x1="55" y1="118" x2="610" y2="118"/><line class="chart-gridline" x1="55" y1="166" x2="610" y2="166"/><text class="chart-label" x="2" y="25">${Math.round(ceiling / 1000)}k</text><text class="chart-label" x="2" y="73">${Math.round(ceiling * .67 / 1000)}k</text><text class="chart-label" x="2" y="121">${Math.round(ceiling * .34 / 1000)}k</text><text class="chart-label" x="25" y="169">0</text>${bars}</svg></div>`;
+
+  return `
+    <div class="dash-chart-kpis">
+      <div><small>Period Sales</small><strong>${money(totalSales)}</strong><span>${salesRows.length} order${salesRows.length === 1 ? '' : 's'}</span></div>
+      <div><small>Purchases &amp; Expenses</small><strong>${money(totalOutflow)}</strong><span>${outflowRows.length} outflow${outflowRows.length === 1 ? '' : 's'}</span></div>
+      <div><small>Peak ${range === 'All time' ? 'Month' : 'Day'}</small><strong>${money(peakBucket.sales)}</strong><span>${esc(peakBucket.fullLabel)}</span></div>
+      <div><small>Avg / Active ${range === 'All time' ? 'Month' : 'Day'}</small><strong>${money(avgActive)}</strong><span>${activeDays} active</span></div>
+    </div>
+    <div class="dash-chart-shell">
+      <div class="dash-chart-yaxis" aria-hidden="true">
+        <span>${compactAxisAmount(ceiling)}</span>
+        <span>${compactAxisAmount(ceiling * 0.67)}</span>
+        <span>${compactAxisAmount(ceiling * 0.33)}</span>
+        <span>0</span>
+      </div>
+      <div class="dash-chart-plot ${isDense ? 'is-dense' : ''}">
+        <div class="dash-chart-gridlines" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+        <div class="dash-chart-cols">${colsHtml}</div>
+      </div>
+    </div>
+  `;
 }
 
 function paymentMix(range = dashboardRange) {
-  const colors = ['#087f9d', '#53b8b8', '#a9dfe0', '#dce8eb', '#c5aa7a'];
+  const colors = ['#087f9d', '#ff6a00', '#16a34a', '#7c3aed', '#d97706', '#64748b'];
   const groups = new Map();
-  for (const sale of dashboardSales(range)) {
-    const key = sale.method || 'Other';
-    groups.set(key, (groups.get(key) || 0) + sale.total);
+  const salesRows = dashboardSales(range);
+  for (const sale of salesRows) {
+    const rawMethod = sale.paymentMethod || sale.posMethod || sale.method || '';
+    const paid = Number(sale.paid || 0);
+    const total = Number(sale.total || 0);
+    const key = rawMethod || (paid <= 0 && total > 0 ? 'Credit / Unpaid' : 'Cash');
+    const prev = groups.get(key) || { amount: 0, count: 0 };
+    prev.amount += total;
+    prev.count += 1;
+    groups.set(key, prev);
   }
-  const entries = [...groups].filter(([, a]) => a > 0).sort((a, b) => b[1] - a[1]).slice(0, 5);
-  const total = entries.reduce((s, x) => s + x[1], 0);
+  const entries = [...groups].filter(([, v]) => v.amount > 0).sort((a, b) => b[1].amount - a[1].amount).slice(0, 6);
+  const total = entries.reduce((s, [, v]) => s + v.amount, 0);
+  if (!entries.length) {
+    return `
+      <div class="dash-chart-empty compact">
+        <div class="dash-chart-empty-ico">💳</div>
+        <strong>No payment breakdown yet</strong>
+        <p>Sales recorded in ${esc(range.toLowerCase())} will appear here by payment channel.</p>
+      </div>
+    `;
+  }
   let pos = 0;
-  const stops = entries.map(([, amt], i) => {
+  const stops = entries.map(([, v], i) => {
     const start = pos;
-    pos += amt / Math.max(1, total) * 100;
-    return `${colors[i]} ${start}% ${pos}%`;
+    pos += (v.amount / Math.max(1, total)) * 100;
+    return `${colors[i % colors.length]} ${start.toFixed(2)}% ${pos.toFixed(2)}%`;
   }).join(',');
-  const legend = entries.map(([name, amt], i) => `<div><i style="background:${colors[i]}"></i><span>${esc(name)}</span><strong>${Math.round(amt / Math.max(1, total) * 100)}%</strong></div>`).join('');
-  return `<div class="donut-wrap"><div class="donut" style="background:conic-gradient(${stops || '#edf2f4 0 100%'});"><div class="donut-center"><strong>${money(total).replace('TZS', '')}</strong><small>sales total</small></div></div><div class="donut-legend">${legend || '<div class="muted">No sales yet</div>'}</div></div>`;
+  const legend = entries.map(([name, v], i) => {
+    const pct = Math.round((v.amount / Math.max(1, total)) * 100);
+    return `
+      <div class="donut-legend-row" title="${esc(name)}: ${money(v.amount)} (${v.count} sale${v.count === 1 ? '' : 's'})">
+        <i style="background:${colors[i % colors.length]}"></i>
+        <span class="donut-legend-name">${esc(name)} <small>(${v.count})</small></span>
+        <span class="donut-legend-amt">${money(v.amount)}</span>
+        <strong>${pct}%</strong>
+      </div>
+    `;
+  }).join('');
+  return `
+    <div class="donut-wrap">
+      <div class="donut" style="background:conic-gradient(${stops});">
+        <div class="donut-center">
+          <strong>${compactAxisAmount(total)}</strong>
+          <small>${salesRows.length} sale${salesRows.length === 1 ? '' : 's'}</small>
+        </div>
+      </div>
+      <div class="donut-legend">${legend}</div>
+    </div>
+  `;
 }
 
-function recentSalesTable(rows = state.sales.slice(0, 5)) {
-  return `<div class="table-panel"><div class="table-heading"><h2>Recent transactions</h2><button class="text-link" data-page="sales">View all sales →</button></div><div class="table-scroll"><table class="data-table"><thead><tr><th>Reference</th><th>Customer</th><th>Date</th><th>Amount</th><th>Status</th></tr></thead><tbody>${rows.map(s => `<tr><td><strong>${esc(s.id)}</strong></td><td>${esc(s.customer)}</td><td>${dateLabel(s.date)}</td><td><strong>${money(s.total)}</strong></td><td><span class="status-pill ${statusClass(s.status)}">${esc(s.status)}</span></td></tr>`).join('')}</tbody></table></div></div>`;
+function recentSalesTable(rows = null) {
+  const list = Array.isArray(rows)
+    ? rows
+    : allFinalizedSales()
+        .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || String(b.id || '').localeCompare(String(a.id || '')))
+        .slice(0, 6);
+  return `<div class="table-panel"><div class="table-heading"><h2>Recent transactions</h2><button class="text-link" data-page="sales">View all sales →</button></div><div class="table-scroll"><table class="data-table"><thead><tr><th>Reference</th><th>Customer</th><th>Date</th><th>Amount</th><th>Status</th></tr></thead><tbody>${list.length ? list.map(s => `<tr><td><strong>${esc(s.id)}</strong></td><td>${esc(s.customer || 'Walk-in customer')}</td><td>${dateLabel(s.date)}</td><td><strong>${money(s.total)}</strong></td><td><span class="status-pill ${statusClass(s.status)}">${esc(s.status)}</span></td></tr>`).join('') : emptyRow(5, 'No sales transactions recorded yet')}</tbody></table></div></div>`;
 }
 
 function renderNoticeBoard() {
@@ -4411,21 +4591,25 @@ function renderDashboard() {
   const canAccounting = canViewPage('accounting', user);
   const canReports = canViewPage('reports', user);
 
-  const monthSales = dashboardSales().reduce((sum, s) => sum + s.total, 0);
+  const rangeSalesList = dashboardSales(dashboardRange);
+  const monthSales = rangeSalesList.reduce((sum, s) => sum + (Number(s.total) || 0), 0);
   const receivable = accountOutstandingTotal('Customer');
   const payable = accountOutstandingTotal('Supplier');
-  const low = state.products.filter(p => p.stock <= p.low).length;
+  const activeProds = (state.products || []).filter(p => p && p.status !== 'Draft');
+  const outCount = activeProds.filter(p => (Number(p.stock) || 0) <= 0).length;
+  const lowOnlyCount = activeProds.filter(p => (Number(p.stock) || 0) > 0 && (Number(p.stock) || 0) <= (Number(p.low) || 0)).length;
+  const low = outCount + lowOnlyCount;
 
   const metrics = [];
   if (canSales || canReports) {
-    metrics.push(metric('Total sales', money(monthSales), '↗', `${dashboardRange} · across all channels`));
-    metrics.push(metric('Orders', String(salesOrderRows().length), '▤', 'Orders & POS transactions'));
+    metrics.push(metric('Total sales', money(monthSales), '↗', `${dashboardRange} · ${rangeSalesList.length} transaction${rangeSalesList.length === 1 ? '' : 's'}`));
+    metrics.push(metric('Orders', String(allFinalizedSales().length), '▤', `${rangeSalesList.length} in period · all channels`));
   }
   if (canCustomers || canAccounting) {
     metrics.push(metric('To collect', money(receivable), '◷', `${state.customers.filter(c => c.balance > 0).length} customers · outstanding`, 'down'));
   }
   if (canInventory) {
-    metrics.push(metric('Stock alerts', String(low), '⚑', low ? `${low} products need attention` : 'All stock levels healthy', low ? 'down' : 'up'));
+    metrics.push(metric('Stock alerts', String(low), '⚑', low ? `${outCount} out of stock · ${lowOnlyCount} low` : 'All stock levels healthy', low ? 'down' : 'up'));
   }
 
   const quickActions = [];
@@ -4455,6 +4639,7 @@ function renderDashboard() {
         <option ${dashboardRange === 'This month' ? 'selected' : ''}>This month</option>
         <option ${dashboardRange === 'This week' ? 'selected' : ''}>This week</option>
         <option ${dashboardRange === 'Today' ? 'selected' : ''}>Today</option>
+        <option ${dashboardRange === 'All time' ? 'selected' : ''}>All time</option>
       </select>
       ${canPerformAction('new-expense') ? '<button class="button" data-action="new-expense"><span>＋</span> Record expense</button>' : ''}
       ${canPerformAction('new-order') ? '<button class="button primary" data-action="new-order"><span>＋</span> New sale</button>' : ''}
@@ -4464,7 +4649,7 @@ function renderDashboard() {
     ${(canSales || canReports) ? `
     <section class="dashboard-grid">
       <article class="panel">
-        <div class="panel-header"><div><h2 class="panel-title">Sales performance</h2><p class="panel-subtitle">Daily sales · ${esc(dashboardRange.toLowerCase())}</p></div><div class="legend"><span><i></i>Sales</span></div></div>
+        <div class="panel-header"><div><h2 class="panel-title">Sales &amp; Cash Outflow</h2><p class="panel-subtitle">Live ${dashboardRange === 'All time' ? 'monthly' : 'daily'} comparison · ${esc(dashboardRange.toLowerCase())}</p></div><div class="legend"><span><i style="background:#087f9d"></i>Sales</span><span><i style="background:#ff6a00"></i>Purchases &amp; Expenses</span></div></div>
         ${barChart(dashboardRange)}
       </article>
       <article class="panel">
@@ -11315,6 +11500,12 @@ function handleAction(button) {
     case 'logout': logout(); break;
     case 'lock-screen': lockScreen('manual'); break;
     case 'unlock-switch-account': clearScreenLock(); logout(); break;
+    case 'set-dashboard-range': {
+      const nextRange = button.dataset.range || 'All time';
+      dashboardRange = nextRange;
+      render();
+      break;
+    }
     case 'new-notice': openNoticeForm(); break;
     case 'mark-notice-read': {
       if (id) markNoticeReadForUser(id);
