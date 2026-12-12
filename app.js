@@ -545,6 +545,40 @@ function dateLabel(value) {
   }).format(date);
 }
 
+function formatTimeOnly(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  try {
+    return new Intl.DateTimeFormat('en-TZ', {
+      hour: '2-digit', minute: '2-digit', hour12: true,
+      timeZone: 'Africa/Dar_es_Salaam'
+    }).format(d);
+  } catch {
+    return d.toTimeString().slice(0, 5);
+  }
+}
+
+function resolveRecordCreatedMeta(record) {
+  if (!record) return { timeText: '', createdBy: '', createdAt: '' };
+  let createdAt = record.createdAt || record.finalAt || '';
+  let createdBy = record.createdBy || record.createdByName || record.user || '';
+  // Backfill seamlessly from activityLog for older orders/purchases created before explicit createdBy/createdAt fields
+  if ((!createdAt || !createdBy) && record.id && Array.isArray(state?.activityLog)) {
+    const matches = state.activityLog.filter(a => a && a.reference === record.id);
+    const earliest = matches.length ? matches[matches.length - 1] : null;
+    if (earliest) {
+      if (!createdAt && earliest.date) createdAt = earliest.date;
+      if (!createdBy && earliest.actor) createdBy = earliest.actor;
+    }
+  }
+  return {
+    createdAt,
+    timeText: formatTimeOnly(createdAt),
+    createdBy: String(createdBy || '').trim()
+  };
+}
+
 function dateRangeFilter(kind, from, to) {
   const label = from && to ? `${dateLabel(from)} – ${dateLabel(to)}` : from ? `From ${dateLabel(from)}` : to ? `Until ${dateLabel(to)}` : 'Date range';
   return `<details class="date-filter"><summary class="button small">▦ ${esc(label)}</summary><div class="date-filter-popover"><strong>Filter by date</strong><label>From<input type="date" id="${kind}-date-from" value="${esc(from)}"></label><label>To<input type="date" id="${kind}-date-to" value="${esc(to)}"></label><div class="date-filter-actions"><button class="button small" data-action="clear-date-range" data-filter-kind="${kind}">Clear</button><button class="button small primary" data-action="apply-date-range" data-filter-kind="${kind}">Apply</button></div></div></details>`;
@@ -4791,6 +4825,8 @@ function savePOSDraft() {
     return { productId: l.id, product: l.name, qty: l.qty, unitPrice: l.price, unitCost: Number(prod?.cost) || 0 };
   });
   const existing = state.orders.find(o => o.id === draftId);
+  const actor = currentWorkspaceUser();
+  const nowIso = new Date().toISOString();
   const order = {
     ...(existing || {}),
     id: draftId,
@@ -4798,6 +4834,9 @@ function savePOSDraft() {
     customer: posCustomer,
     date: today(),
     due: today(),
+    createdAt: existing?.createdAt || nowIso,
+    createdBy: existing?.createdBy || actor.name || 'User',
+    createdById: existing?.createdById || actor.id || '',
     subtotal: total,
     discount: 0,
     total,
@@ -4865,8 +4904,14 @@ function completePOS() {
     const prod = state.products.find(p => p.id === l.id);
     return { productId: l.id, product: l.name, qty: l.qty, unitPrice: l.price, unitCost: Number(prod?.cost) || 0 };
   });
+  const actor = currentWorkspaceUser();
+  const nowIso = new Date().toISOString();
+  const createdAt = existing?.createdAt || nowIso;
+  const createdBy = existing?.createdBy || actor.name || 'User';
+  const createdById = existing?.createdById || actor.id || '';
   const sale = {
     id: saleId, orderId: saleId, customer, date: today(),
+    createdAt, createdBy, createdById,
     total, method, status: method === 'Credit' ? 'Pending' : 'Paid',
     channel: 'POS', items
   };
@@ -4875,8 +4920,9 @@ function completePOS() {
   const order = {
     ...(existing || {}),
     id: saleId, source: 'POS', customer, date: today(), due: today(),
+    createdAt, createdBy, createdById,
     subtotal: total, discount: 0, total, status: 'Final',
-    finalAt: new Date().toISOString(), paid: method === 'Credit' ? 0 : total,
+    finalAt: nowIso, paid: method === 'Credit' ? 0 : total,
     posMethod: method, invoiceId: sale.id, items
   };
 
@@ -4962,8 +5008,9 @@ function salesOrderRows() {
   const linked = new Set(state.orders.map(o => o.invoiceId).filter(Boolean));
   const legacyPOS = state.sales.filter(s => s.channel === 'POS' && !linked.has(s.id) && !state.orders.some(o => o.id === s.id)).map(s => ({
     id: s.id, source: 'POS', customer: s.customer, date: s.date, due: s.date,
+    createdAt: s.createdAt || '', createdBy: s.createdBy || '', createdById: s.createdById || '',
     total: s.total, items: s.items || [], status: 'Final',
-    finalAt: s.date ? new Date(`${s.date}T12:00:00`).toISOString() : new Date().toISOString(),
+    finalAt: s.createdAt || (s.date ? new Date(`${s.date}T12:00:00`).toISOString() : new Date().toISOString()),
     paid: (s.status === 'Paid' || s.status === 'Fully paid') ? s.total : (Number(s.paid) || 0), posMethod: s.method, paymentMethod: s.method, invoiceId: s.id,
     discrepancies: s.discrepancies || []
   }));
@@ -4986,7 +5033,8 @@ function renderSales() {
       if (salesDeliveryFilter === 'issues' && !hasIssues) return false;
       if (salesDeliveryFilter === 'clean' && hasIssues) return false;
     }
-    if (tableQuery && !`${row.id} ${row.customer} ${row.status} ${row.paymentMethod || row.posMethod || ''} ${orderPaymentMethodLabel(row)} ${row.source || 'Order'}`.toLowerCase().includes(tableQuery.toLowerCase())) return false;
+    const rowMeta = resolveRecordCreatedMeta(row);
+    if (tableQuery && !`${row.id} ${row.customer} ${row.status} ${row.paymentMethod || row.posMethod || ''} ${orderPaymentMethodLabel(row)} ${row.source || 'Order'} ${rowMeta.createdBy}`.toLowerCase().includes(tableQuery.toLowerCase())) return false;
     return true;
   });
 
@@ -5074,6 +5122,7 @@ function renderSales() {
               <th>Order date</th>
               <th>Order</th>
               <th>Customer</th>
+              <th>Added by</th>
               <th>Total</th>
               <th>Due amount</th>
               <th>Payment method</th>
@@ -5111,9 +5160,13 @@ function salesRows(rows) {
       dueDisplay = `<strong class="due-amount-cell is-due">${money(dueAmount)}</strong>`;
     }
 
+    const meta = resolveRecordCreatedMeta(order);
     return `
       <tr>
-        <td><strong>${dateLabel(order.date)}</strong></td>
+        <td>
+          <strong>${dateLabel(order.date)}</strong>
+          ${meta.timeText ? `<small class="row-time">${esc(meta.timeText)}</small>` : ''}
+        </td>
         <td>
           <strong>${esc(order.id)}</strong>
           <small class="row-source">${pos ? 'POS sale' : 'Sales order'}</small>
@@ -5121,6 +5174,7 @@ function salesRows(rows) {
           ${hasDiscrepancies ? `<div style="margin-top:4px"><span class="status-pill status-issue" title="${discrepancies.length} delivery mistake(s) reported">${unresolvedCount > 0 ? '⚠️' : '✓'} ${discrepancies.length} Delivery Mistake${discrepancies.length > 1 ? 's' : ''}${unresolvedCount > 0 ? ` (${unresolvedCount} open)` : ''}</span></div>` : ''}
         </td>
         <td>${esc(order.customer)}</td>
+        <td>${meta.createdBy ? `<span class="row-actor-pill">${esc(meta.createdBy)}</span>` : '<span class="muted">—</span>'}</td>
         <td><strong>${money(order.total)}</strong></td>
         <td>${dueDisplay}</td>
         <td><span class="status-pill ${methodPillClass(order)}">${esc(method)}</span></td>
@@ -5145,7 +5199,7 @@ function salesRows(rows) {
         </td>
       </tr>
     `;
-  }).join('') || emptyRow(9, 'No matching sales or orders');
+  }).join('') || emptyRow(10, 'No matching sales or orders');
 }
 
 function emptyRow(cols, msg) {
@@ -7681,6 +7735,7 @@ function renderPurchases() {
     const net = Math.max(0, p.total - (p.returned || 0));
     const paymentStatus = (p.paid || 0) >= net ? 'Fully paid' : p.paid ? 'Partially paid' : 'Due';
     const status = p.status === 'Pending' ? 'Final' : p.status;
+    const meta = resolveRecordCreatedMeta(p);
     return `
       <tr>
         <td>
@@ -7688,7 +7743,11 @@ function renderPurchases() {
           ${Array.isArray(p.attachments) && p.attachments.length > 0 ? `<div style="margin-top:4px"><span class="status-pill status-attachment" title="${p.attachments.length} document(s) attached">📎 ${p.attachments.length} attachment${p.attachments.length > 1 ? 's' : ''}</span></div>` : ''}
         </td>
         <td>${esc(p.supplier)}</td>
-        <td>${dateLabel(p.date)}</td>
+        <td>
+          <strong>${dateLabel(p.date)}</strong>
+          ${meta.timeText ? `<small class="row-time">${esc(meta.timeText)}</small>` : ''}
+        </td>
+        <td>${meta.createdBy ? `<span class="row-actor-pill">${esc(meta.createdBy)}</span>` : '<span class="muted">—</span>'}</td>
         <td>${(p.lines || []).reduce((sum, l) => sum + l.qty, 0)} units</td>
         <td><strong>${money(p.total)}</strong></td>
         <td><span class="status-pill ${statusClass(paymentStatus)}">${paymentStatus}</span></td>
@@ -7708,7 +7767,7 @@ function renderPurchases() {
         </td>
       </tr>
     `;
-  }).join('') || emptyRow(8, 'No purchase orders yet');
+  }).join('') || emptyRow(9, 'No purchase orders yet');
 
   return `
     ${heading('Purchases', 'Create supplier orders, receive stock, and track supplier bills.', `
@@ -7743,7 +7802,7 @@ function renderPurchases() {
           ${purchaseStatusFilter || purchaseDateFrom || purchaseDateTo ? `<button type="button" class="button small" data-action="clear-purchase-filters">✕ Clear filters</button>` : ''}
         `
       })}
-      <div class="table-scroll"><table class="data-table"><thead><tr><th>Reference</th><th>Supplier</th><th>Date</th><th>Units</th><th>Total</th><th>Payment</th><th>Status</th><th>Actions</th></tr></thead><tbody>${rows}</tbody></table></div>
+      <div class="table-scroll"><table class="data-table"><thead><tr><th>Reference</th><th>Supplier</th><th>Date</th><th>Added by</th><th>Units</th><th>Total</th><th>Payment</th><th>Status</th><th>Actions</th></tr></thead><tbody>${rows}</tbody></table></div>
     </section>
   `;
 }
@@ -10485,7 +10544,12 @@ async function handleDialogSubmit(form) {
         if (availableAfterEdit < 0) { toast(`Not enough stock to increase ${product.name} on this sale`); return; }
       }
     }
-    const updated = order || { id: idFor('ORD', state.orders), source: 'Order', status: 'Draft' };
+    const actor = currentWorkspaceUser();
+    const nowIso = new Date().toISOString();
+    const updated = order || { id: idFor('ORD', state.orders), source: 'Order', status: 'Draft', createdAt: nowIso, createdBy: actor.name || 'User', createdById: actor.id || '' };
+    if (!updated.createdAt) updated.createdAt = nowIso;
+    if (!updated.createdBy) { updated.createdBy = actor.name || 'User'; updated.createdById = actor.id || ''; }
+    if (editing) { updated.updatedAt = nowIso; updated.updatedBy = actor.name || 'User'; }
     Object.assign(updated, { customer, date, due: date, subtotal: totals.subtotal, discount: totals.discount, additionalCharges: totals.additional, total: totals.total, paid: totals.paid, paymentMethod: method, items, attachments: structuredClone(currentDraftAttachments) });
     if (wasInvoicedOrder) updated.status = 'Edited';
     if (updated.source === 'POS') updated.posMethod = method;
@@ -10881,7 +10945,12 @@ async function handleDialogSubmit(form) {
     const oldQuantities = new Map(); if (received) (purchase.lines || []).forEach(line => oldQuantities.set(line.productId, (oldQuantities.get(line.productId) || 0) + (Number(line.qty) || 0)));
     const newQuantities = new Map(); lines.forEach(line => newQuantities.set(line.productId, (newQuantities.get(line.productId) || 0) + line.qty));
     if (received) for (const productId of new Set([...oldQuantities.keys(), ...newQuantities.keys()])) { const product = state.products.find(item => item.id === productId); if (!product) continue; if (product.stock + (newQuantities.get(productId) || 0) - (oldQuantities.get(productId) || 0) < 0) { toast(`Cannot reduce ${product.name}; some received stock has already been sold or used`); return; } }
-    const updated = purchase || { id: idFor('PO', state.purchases), status: 'Pending' };
+    const actor = currentWorkspaceUser();
+    const nowIso = new Date().toISOString();
+    const updated = purchase || { id: idFor('PO', state.purchases), status: 'Pending', createdAt: nowIso, createdBy: actor.name || 'User', createdById: actor.id || '' };
+    if (!updated.createdAt) updated.createdAt = nowIso;
+    if (!updated.createdBy) { updated.createdBy = actor.name || 'User'; updated.createdById = actor.id || ''; }
+    if (editing) { updated.updatedAt = nowIso; updated.updatedBy = actor.name || 'User'; }
     Object.assign(updated, { supplier, date, lines, subtotal: totals.subtotal, discount: totals.discount, additionalCharges: totals.additional, total: totals.total, paid: totals.paid, paymentMethod: method, attachments: structuredClone(currentDraftAttachments) });
     const changedProducts = [];
     if (received) for (const productId of new Set([...oldQuantities.keys(), ...newQuantities.keys()])) { const product = state.products.find(item => item.id === productId); if (!product) continue; const before = product.stock, delta = (newQuantities.get(productId) || 0) - (oldQuantities.get(productId) || 0); if (!delta) continue; product.stock += delta; changedProducts.push(product); state.stockMovements.unshift({ id: idFor('STK', state.stockMovements), productId, product: product.name, date, before, after: product.stock, delta, reason: `Edited received purchase ${updated.id}`, user: currentWorkspaceUser().name }); }
@@ -11478,8 +11547,16 @@ function handleAction(button) {
       }).join('') || emptyRow(4, 'No line items');
 
       const attsHTML = renderAttachmentsGallery(purchase.attachments || [], { scope: 'purchase', recordId: purchase.id, canAdd: true });
+      const poMeta = resolveRecordCreatedMeta(purchase);
+      const poSubtitle = [
+        esc(purchase.id),
+        esc(purchase.supplier),
+        esc(purchase.status),
+        `${dateLabel(purchase.date)}${poMeta.timeText ? ` at ${esc(poMeta.timeText)}` : ''}`,
+        poMeta.createdBy ? `Added by ${esc(poMeta.createdBy)}` : ''
+      ].filter(Boolean).join(' · ');
 
-      openModal('Purchase order details', `${esc(purchase.id)} · ${esc(purchase.supplier)} · ${esc(purchase.status)}`,
+      openModal('Purchase order details', poSubtitle,
         `<div class="table-scroll"><table class="data-table"><thead><tr><th>Product</th><th>Qty</th><th>Unit cost</th><th>Total</th></tr></thead><tbody>${lines}</tbody></table></div>
         <div style="display:flex;justify-content:space-between;align-items:center;margin-top:14px;flex-wrap:wrap;gap:8px">
           <p style="margin:0"><strong>Total ${money(purchase.total)} · Paid ${money(purchase.paid || 0)}${due > 0 ? ` · <span style="color:${paymentStatus === 'Partially paid' ? '#d97706' : '#dc2626'}">Due ${money(due)}</span>` : ''} · ${paymentStatus}</strong> · Method: <span class="status-pill status-paid" style="font-size:11px;padding:2px 8px">${esc(purchase.paymentMethod || 'Cash')}</span></p>
@@ -11713,7 +11790,15 @@ function handleAction(button) {
       const orderDue = Math.max(0, Number(order.total || 0) - Number(order.paid || 0));
       const orderPayStatus = orderPaymentStatus(order);
       const attsHTML = renderAttachmentsGallery(order.attachments || [], { scope: 'order', recordId: order.id, canAdd: true });
-      openModal('Order details', `${esc(order.id)} · ${esc(order.customer)} · ${esc(order.status)}`,
+      const ordMeta = resolveRecordCreatedMeta(order);
+      const ordSubtitle = [
+        esc(order.id),
+        esc(order.customer),
+        esc(order.status),
+        `${dateLabel(order.date)}${ordMeta.timeText ? ` at ${esc(ordMeta.timeText)}` : ''}`,
+        ordMeta.createdBy ? `Added by ${esc(ordMeta.createdBy)}` : ''
+      ].filter(Boolean).join(' · ');
+      openModal('Order details', ordSubtitle,
         `${issuesBox}
         <div class="table-scroll"><table class="data-table"><thead><tr><th>Product</th><th>Qty</th><th>Unit price</th><th>Total</th></tr></thead><tbody>${lines}</tbody></table></div>
         <div style="display:flex;justify-content:space-between;align-items:center;margin-top:14px;flex-wrap:wrap;gap:8px">
@@ -12347,12 +12432,13 @@ function handleAction(button) {
     case 'close-modal': stopBarcodeScanner(); currentDraftAttachments = []; document.getElementById('app-modal')?.close(); break;
     case 'export-sales':
       downloadCSV('tide-sales.csv', [
-        ['Date', 'Order', 'Customer', 'Total', 'Due amount', 'Payment method', 'Status', 'Payment'],
+        ['Date', 'Time added', 'Order', 'Customer', 'Added by', 'Total', 'Due amount', 'Payment method', 'Status', 'Payment'],
         ...salesOrderRows().map(r => {
           const due = Math.max(0, Number(r.total || 0) - Number(r.paid || 0));
           const ps = orderPaymentStatus(r);
           const exportDue = (ps === 'Due' || ps === 'Partially paid' || (due > 0 && r.status !== 'Draft')) ? due : 0;
-          return [r.date, r.id, r.customer, r.total, exportDue, orderPaymentMethodLabel(r), r.status, ps];
+          const meta = resolveRecordCreatedMeta(r);
+          return [r.date, meta.timeText || '', r.id, r.customer, meta.createdBy || '', r.total, exportDue, orderPaymentMethodLabel(r), r.status, ps];
         })
       ]);
       break;
