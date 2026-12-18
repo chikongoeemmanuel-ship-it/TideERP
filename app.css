@@ -3743,6 +3743,23 @@ body {
   background: #fff
 }
 
+.transaction-product-line.is-purchase-line {
+  grid-template-columns: minmax(140px, 1fr) 76px 120px 132px 102px 32px;
+  gap: 8px;
+}
+
+.tx-margin-tag {
+  font-style: normal;
+  font-weight: 800;
+  font-size: 9px;
+  margin-left: 3px;
+  white-space: nowrap;
+}
+
+.tx-margin-tag.is-good { color: #00a651; }
+.tx-margin-tag.is-thin { color: #d97706; }
+.tx-margin-tag.is-loss { color: #ef233c; }
+
 .transaction-product-copy {
   display: grid;
   gap: 4px;
@@ -3853,6 +3870,27 @@ body {
     grid-template-columns: minmax(100px, 1fr) 68px 105px 82px 30px;
     gap: 6px;
     padding: 8px
+  }
+
+  .transaction-product-line.is-purchase-line {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+    gap: 6px;
+  }
+
+  .transaction-product-line.is-purchase-line .transaction-product-copy {
+    grid-column: 1 / -2;
+  }
+
+  .transaction-product-line.is-purchase-line .transaction-remove {
+    grid-column: -2 / -1;
+    grid-row: 1;
+    justify-self: end;
+  }
+
+  .transaction-product-line.is-purchase-line .transaction-line-total {
+    justify-self: end;
+    align-self: end;
+    padding-bottom: 6px;
   }
 
   .transaction-product-copy strong {

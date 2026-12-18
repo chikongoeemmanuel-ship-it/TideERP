@@ -10013,13 +10013,21 @@ function addTransactionProduct(kind, productId, line = null, silent = false) {
     qty.value = updatedQty;
   } else {
     if (host.querySelector('.transaction-empty')) host.innerHTML = '';
+    const isPurchase = kind === 'purchase';
     const price = kind === 'order' ? Number(product.price) || 0 : Number(product.cost) || 0;
-    const row = document.createElement('div'); row.className = 'transaction-product-line'; row.dataset.productId = safeProdId;
+    const row = document.createElement('div');
+    row.className = `transaction-product-line${isPurchase ? ' is-purchase-line' : ''}`;
+    row.dataset.productId = safeProdId;
     const initialQty = Number(line?.qty) > 0 ? Number(line.qty) : 1;
     updatedQty = initialQty;
     const linePrice = line?.[kind === 'order' ? 'unitPrice' : 'unitCost'];
     const initialPrice = Number.isFinite(Number(linePrice)) ? Number(linePrice) : price;
-    row.innerHTML = `<div class="transaction-product-copy"><strong>${esc(product.name)}</strong><small>${esc(safeProdId)} · Current ${kind === 'order' ? 'price' : 'cost'} ${money(price)} · Stock ${Number(product.stock) || 0} ${esc(product.unit || '')}</small></div><label class="transaction-number"><span>Qty</span><input type="number" min="0.01" step="any" value="${initialQty}" data-line-qty aria-label="${esc(product.name)} quantity"></label><label class="transaction-number"><span>${kind === 'order' ? 'Unit price' : 'Unit cost'}</span><input type="number" min="0" step="any" value="${initialPrice}" data-line-price aria-label="${esc(product.name)} unit ${kind === 'order' ? 'price' : 'cost'}"></label><strong class="transaction-line-total" data-line-total>${money(initialQty * initialPrice)}</strong><button type="button" class="transaction-remove" data-action="remove-transaction-product" data-kind="${kind}" aria-label="Remove ${esc(product.name)}">×</button>`;
+    const currentSellPrice = Number(product.price) || 0;
+    const initialSellPrice = Number.isFinite(Number(line?.sellingPrice)) ? Number(line.sellingPrice) : currentSellPrice;
+    const sellPriceField = isPurchase
+      ? `<label class="transaction-number"><span>Selling price <em class="tx-margin-tag" data-line-margin></em></span><input type="number" min="0" step="any" value="${initialSellPrice}" data-line-sell-price data-orig-sell-price="${currentSellPrice}" aria-label="${esc(product.name)} selling price"></label>`
+      : '';
+    row.innerHTML = `<div class="transaction-product-copy"><strong>${esc(product.name)}</strong><small>${esc(safeProdId)} · Cost ${money(Number(product.cost) || 0)}${isPurchase ? ` · Sell ${money(currentSellPrice)}` : ''} · Stock ${Number(product.stock) || 0} ${esc(product.unit || '')}</small></div><label class="transaction-number"><span>Qty</span><input type="number" min="0.01" step="any" value="${initialQty}" data-line-qty aria-label="${esc(product.name)} quantity"></label><label class="transaction-number"><span>${kind === 'order' ? 'Unit price' : 'Unit cost'}</span><input type="number" min="0" step="any" value="${initialPrice}" data-line-price aria-label="${esc(product.name)} unit ${kind === 'order' ? 'price' : 'cost'}"></label>${sellPriceField}<strong class="transaction-line-total" data-line-total>${money(initialQty * initialPrice)}</strong><button type="button" class="transaction-remove" data-action="remove-transaction-product" data-kind="${kind}" aria-label="Remove ${esc(product.name)}">×</button>`;
     host.append(row);
     targetRow = row;
     if (kind !== 'order') {
@@ -10041,8 +10049,29 @@ function addTransactionProduct(kind, productId, line = null, silent = false) {
 
 function updateTransactionLines(kind) {
   document.querySelectorAll(`#${kind}-product-lines .transaction-product-line`).forEach(row => {
-    const qty = Number(row.querySelector('[data-line-qty]')?.value) || 0, price = Number(row.querySelector('[data-line-price]')?.value) || 0;
+    const qty = Number(row.querySelector('[data-line-qty]')?.value) || 0;
+    const price = Number(row.querySelector('[data-line-price]')?.value) || 0;
     row.querySelector('[data-line-total]').textContent = money(qty * price);
+    if (kind === 'purchase') {
+      const sellEl = row.querySelector('[data-line-sell-price]');
+      const marginEl = row.querySelector('[data-line-margin]');
+      if (sellEl && marginEl) {
+        const sell = Number(sellEl.value);
+        if (Number.isFinite(sell) && price > 0) {
+          if (sell < price) {
+            marginEl.textContent = '⚠ Below cost';
+            marginEl.className = 'tx-margin-tag is-loss';
+          } else {
+            const pct = Math.round(((sell - price) / price) * 100);
+            marginEl.textContent = `+${pct}%`;
+            marginEl.className = `tx-margin-tag ${pct >= 15 ? 'is-good' : 'is-thin'}`;
+          }
+        } else {
+          marginEl.textContent = '';
+          marginEl.className = 'tx-margin-tag';
+        }
+      }
+    }
   });
   transactionLineTotals(kind);
 }
@@ -10934,7 +10963,19 @@ async function handleDialogSubmit(form) {
     const purchase = editing ? state.purchases.find(item => item.id === form.dataset.recordId) : null;
     if (editing && !purchase) { toast('This purchase order could not be found'); return; }
     const totals = transactionLineTotals('purchase');
-    const lines = totals.lines.map(row => { const product = state.products.find(p => p.id === row.dataset.productId); return { productId: row.dataset.productId, product: product?.name || row.dataset.productId, qty: Number(row.querySelector('[data-line-qty]').value) || 0, unitCost: Number(row.querySelector('[data-line-price]').value) || 0 }; });
+    const lines = totals.lines.map(row => {
+      const product = state.products.find(p => p.id === row.dataset.productId);
+      const sellInput = row.querySelector('[data-line-sell-price]');
+      const parsedSell = sellInput && sellInput.value !== '' ? Number(sellInput.value) : NaN;
+      const sellingPrice = Number.isFinite(parsedSell) && parsedSell >= 0 ? parsedSell : (Number(product?.price) || 0);
+      return {
+        productId: row.dataset.productId,
+        product: product?.name || row.dataset.productId,
+        qty: Number(row.querySelector('[data-line-qty]').value) || 0,
+        unitCost: Number(row.querySelector('[data-line-price]').value) || 0,
+        sellingPrice
+      };
+    });
     if (!lines.length || lines.some(line => line.qty <= 0)) { toast('Search for and add at least one product with a valid quantity'); return; }
     if (totals.discount > totals.subtotal) { toast('Discount cannot be greater than the products subtotal'); return; }
     if (totals.paid > totals.total) { toast('Amount paid cannot be greater than the order total'); return; }
@@ -10952,8 +10993,22 @@ async function handleDialogSubmit(form) {
     if (!updated.createdBy) { updated.createdBy = actor.name || 'User'; updated.createdById = actor.id || ''; }
     if (editing) { updated.updatedAt = nowIso; updated.updatedBy = actor.name || 'User'; }
     Object.assign(updated, { supplier, date, lines, subtotal: totals.subtotal, discount: totals.discount, additionalCharges: totals.additional, total: totals.total, paid: totals.paid, paymentMethod: method, attachments: structuredClone(currentDraftAttachments) });
-    const changedProducts = [];
-    if (received) for (const productId of new Set([...oldQuantities.keys(), ...newQuantities.keys()])) { const product = state.products.find(item => item.id === productId); if (!product) continue; const before = product.stock, delta = (newQuantities.get(productId) || 0) - (oldQuantities.get(productId) || 0); if (!delta) continue; product.stock += delta; changedProducts.push(product); state.stockMovements.unshift({ id: idFor('STK', state.stockMovements), productId, product: product.name, date, before, after: product.stock, delta, reason: `Edited received purchase ${updated.id}`, user: currentWorkspaceUser().name }); }
+    const changedProductsMap = new Map();
+    if (received) for (const productId of new Set([...oldQuantities.keys(), ...newQuantities.keys()])) { const product = state.products.find(item => item.id === productId); if (!product) continue; const before = product.stock, delta = (newQuantities.get(productId) || 0) - (oldQuantities.get(productId) || 0); if (!delta) continue; product.stock += delta; changedProductsMap.set(product.id, product); state.stockMovements.unshift({ id: idFor('STK', state.stockMovements), productId, product: product.name, date, before, after: product.stock, delta, reason: `Edited received purchase ${updated.id}`, user: currentWorkspaceUser().name }); }
+    let updatedSellPriceCount = 0;
+    for (const line of lines) {
+      const product = state.products.find(item => item.id === line.productId);
+      if (!product) continue;
+      const nextSell = Number(line.sellingPrice);
+      const prevSell = Number(product.price) || 0;
+      if (Number.isFinite(nextSell) && nextSell >= 0 && Math.abs(nextSell - prevSell) > 0.0001) {
+        product.price = nextSell;
+        changedProductsMap.set(product.id, product);
+        updatedSellPriceCount++;
+        recordActivity('Selling price updated', `${product.name}: ${money(prevSell)} → ${money(nextSell)} (${updated.id})`, product.id);
+      }
+    }
+    const changedProducts = Array.from(changedProductsMap.values());
     removeAccountEntries(entry => ['purchase', 'purchase-payment'].includes(entry.sourceType) && entry.sourceId === updated.id);
     // Only post Supplier payable (Credit) once goods are actually Received (prevents phantom debt on Pending POs)
     if (updated.status === 'Received') {
@@ -10964,7 +11019,8 @@ async function handleDialogSubmit(form) {
     recordActivity(editing ? 'Purchase order updated' : 'Purchase order created', `${supplier} · ${money(totals.total)}`, updated.id);
     saveState();
     if (changedProducts.length) syncProductsBatchToCloud(changedProducts);
-    document.getElementById('app-modal').close(); setPage('purchases'); toast(editing ? 'Purchase order updated' : 'Purchase order saved'); return;
+    const priceNote = updatedSellPriceCount ? ` · ${updatedSellPriceCount} selling price${updatedSellPriceCount === 1 ? '' : 's'} updated` : '';
+    document.getElementById('app-modal').close(); setPage('purchases'); toast(`${editing ? 'Purchase order updated' : 'Purchase order saved'}${priceNote}`); return;
   }
   if (kind === 'purchase-payment') {
     const purchase = state.purchases.find(p => p.id === form.dataset.recordId), amount = Number(val('purchase-payment-amount')) || 0;
@@ -11538,13 +11594,15 @@ function handleAction(button) {
       const lines = (purchase.lines || []).map(l => {
         const p = state.products.find(x => x.id === l.productId);
         const prodName = p?.name || l.product || l.productId;
+        const sellVal = Number.isFinite(Number(l.sellingPrice)) ? Number(l.sellingPrice) : (p?.price ?? null);
         return `<tr>
           <td><strong>${esc(prodName)}</strong></td>
           <td>${l.qty}</td>
           <td>${money(l.unitCost ?? p?.cost ?? 0)}</td>
+          <td>${sellVal !== null ? money(sellVal) : '—'}</td>
           <td>${money(l.qty * (l.unitCost ?? p?.cost ?? 0))}</td>
         </tr>`;
-      }).join('') || emptyRow(4, 'No line items');
+      }).join('') || emptyRow(5, 'No line items');
 
       const attsHTML = renderAttachmentsGallery(purchase.attachments || [], { scope: 'purchase', recordId: purchase.id, canAdd: true });
       const poMeta = resolveRecordCreatedMeta(purchase);
@@ -11557,7 +11615,7 @@ function handleAction(button) {
       ].filter(Boolean).join(' · ');
 
       openModal('Purchase order details', poSubtitle,
-        `<div class="table-scroll"><table class="data-table"><thead><tr><th>Product</th><th>Qty</th><th>Unit cost</th><th>Total</th></tr></thead><tbody>${lines}</tbody></table></div>
+        `<div class="table-scroll"><table class="data-table"><thead><tr><th>Product</th><th>Qty</th><th>Unit cost</th><th>Selling price</th><th>Total</th></tr></thead><tbody>${lines}</tbody></table></div>
         <div style="display:flex;justify-content:space-between;align-items:center;margin-top:14px;flex-wrap:wrap;gap:8px">
           <p style="margin:0"><strong>Total ${money(purchase.total)} · Paid ${money(purchase.paid || 0)}${due > 0 ? ` · <span style="color:${paymentStatus === 'Partially paid' ? '#d97706' : '#dc2626'}">Due ${money(due)}</span>` : ''} · ${paymentStatus}</strong> · Method: <span class="status-pill status-paid" style="font-size:11px;padding:2px 8px">${esc(purchase.paymentMethod || 'Cash')}</span></p>
           ${purchase.status === 'Pending' ? `<button class="button small primary" data-action="receive-purchase" data-id="${esc(purchase.id)}">Receive stock</button>` : ''}
