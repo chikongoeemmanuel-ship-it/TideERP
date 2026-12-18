@@ -15289,3 +15289,519 @@ tr.row-revoked td strong {
   border-color: #344752;
   color: #dbe8ee;
 }
+
+/* =========================================================================
+   PHONE-ONLY HOMEPAGE / DASHBOARD & NAVIGATION OVERHAUL (v229, <= 760px)
+   Desktop (> 760px) stays completely untouched.
+   ========================================================================= */
+.mobile-only-home-section,
+.sidebar-mobile-bar,
+.hub-action-box.is-mobile-only {
+  display: none;
+}
+
+@media (max-width: 760px) {
+  /* 1. Show phone-only Home sections (Notice Board + Debts) and extra Hub action cards */
+  .mobile-only-home-section {
+    display: block;
+  }
+
+  .mobile-home-notices {
+    margin: 0 0 14px;
+  }
+
+  .mobile-home-notices:empty,
+  .mobile-home-debts:empty {
+    display: none;
+  }
+
+  .hub-action-box.is-mobile-only {
+    display: flex;
+  }
+
+  /* 2. Hide duplicate footer branch switcher on phone (now pinned to bottom nav) */
+  #branch-switch-button,
+  .app-footer-bar .branch-switch-button {
+    display: none !important;
+  }
+
+  /* Anchor branch switcher popover directly above the fixed mobile bottom nav */
+  .branch-popover {
+    top: auto !important;
+    bottom: calc(64px + env(safe-area-inset-bottom, 0px)) !important;
+    left: 10px !important;
+    right: 10px !important;
+    max-height: min(62dvh, calc(100dvh - 110px)) !important;
+  }
+
+  /* 3. Bottom navigation bar: auto-balanced 6 columns (5 if branch switcher hidden) */
+  .mobile-bottom-nav {
+    grid-auto-flow: column !important;
+    grid-auto-columns: minmax(0, 1fr) !important;
+    grid-template-columns: none !important;
+    padding: 4px 2px calc(6px + env(safe-area-inset-bottom, 0px)) !important;
+    gap: 0 !important;
+  }
+
+  .mob-nav-btn[hidden] {
+    display: none !important;
+  }
+
+  .mob-nav-btn {
+    min-width: 0;
+    font-size: 9.5px;
+    padding: 4px 1px;
+    min-height: 46px;
+  }
+
+  .mob-nav-btn .mob-nav-ico {
+    font-size: 16px;
+  }
+
+  .mob-nav-btn .mob-nav-lbl {
+    display: block;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    line-height: 1.15;
+  }
+
+  /* 4. Fullscreen left-to-right side menu on phone */
+  .sidebar {
+    position: fixed !important;
+    top: 0 !important;
+    right: 0 !important;
+    bottom: 0 !important;
+    left: 0 !important;
+    width: 100vw !important;
+    max-width: 100vw !important;
+    height: 100dvh !important;
+    z-index: 120 !important;
+    transform: translateX(-100%) !important;
+    transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1) !important;
+    box-shadow: none !important;
+    border-right: 0 !important;
+    overflow-y: auto !important;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    padding: calc(12px + env(safe-area-inset-top, 0px)) 16px calc(24px + env(safe-area-inset-bottom, 0px)) !important;
+  }
+
+  .sidebar.open {
+    transform: translateX(0) !important;
+  }
+
+  .sidebar-mobile-bar {
+    display: flex !important;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 4px 2px 14px;
+    margin-bottom: 10px;
+    border-bottom: 1px solid var(--line, rgba(148, 163, 184, 0.28));
+    flex-shrink: 0;
+  }
+
+  .sidebar-mobile-brand {
+    font-size: 20px;
+    font-weight: 400;
+    letter-spacing: -0.02em;
+    color: inherit;
+  }
+
+  .sidebar-mobile-brand strong {
+    font-weight: 800;
+    color: var(--brand-secondary, #ff6a00);
+  }
+
+  .sidebar-mobile-close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    padding: 8px 14px;
+    border-radius: 999px;
+    border: 1px solid var(--line, rgba(148, 163, 184, 0.38));
+    background: rgba(148, 163, 184, 0.14);
+    color: inherit;
+    font-family: inherit;
+    font-size: 12.5px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  .sidebar .nav-item {
+    min-height: 44px;
+    font-size: 14px;
+  }
+
+  /* 5. Debts & Due Payments section on phone Home */
+  .home-debts-section {
+    margin: 18px 0 12px;
+    padding: 14px;
+    border-radius: 14px;
+    background: var(--white, #ffffff);
+    border: 1px solid var(--line, #dbe4ee);
+    box-shadow: 0 4px 16px rgba(10, 30, 54, 0.05);
+  }
+
+  :root[data-theme="dark"] .home-debts-section {
+    background: #1a2328;
+    border-color: #2e3e47;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
+  }
+
+  .home-debts-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+
+  .home-debts-title {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 800;
+    color: var(--ink, #0a1e36);
+    line-height: 1.2;
+  }
+
+  .home-debts-sub {
+    margin: 3px 0 0;
+    font-size: 11.5px;
+    color: var(--muted, #526a75);
+  }
+
+  .home-debts-summary {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+
+  .home-debt-stat {
+    padding: 10px 11px;
+    border-radius: 10px;
+    border: 1px solid transparent;
+    min-width: 0;
+  }
+
+  .home-debt-stat span {
+    display: block;
+    font-size: 10.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    opacity: 0.85;
+  }
+
+  .home-debt-stat strong {
+    display: block;
+    margin-top: 3px;
+    font-size: 14.5px;
+    font-weight: 800;
+    word-break: break-word;
+  }
+
+  .home-debt-stat.stat-collect {
+    background: rgba(245, 158, 11, 0.11);
+    border-color: rgba(245, 158, 11, 0.3);
+    color: #92400e;
+  }
+
+  .home-debt-stat.stat-pay {
+    background: rgba(239, 68, 68, 0.1);
+    border-color: rgba(239, 68, 68, 0.28);
+    color: #991b1b;
+  }
+
+  :root[data-theme="dark"] .home-debt-stat.stat-collect {
+    background: rgba(245, 158, 11, 0.16);
+    color: #fcd34d;
+  }
+
+  :root[data-theme="dark"] .home-debt-stat.stat-pay {
+    background: rgba(239, 68, 68, 0.16);
+    color: #fca5a5;
+  }
+
+  .home-debts-controls {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+
+  .home-debts-filters {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  .home-debt-chip {
+    padding: 7px 6px;
+    border-radius: 999px;
+    border: 1px solid var(--line, #cbd8e6);
+    background: var(--bg-subtle, #f1f5f9);
+    color: var(--ink, #1e293b);
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .home-debt-chip.active {
+    background: var(--brand-secondary, #ff6a00);
+    border-color: var(--brand-secondary, #ff6a00);
+    color: #ffffff;
+  }
+
+  :root[data-theme="dark"] .home-debt-chip {
+    background: #233037;
+    border-color: #364954;
+    color: #dbe8ee;
+  }
+
+  :root[data-theme="dark"] .home-debt-chip.active {
+    background: var(--brand-secondary, #ff6a00);
+    border-color: var(--brand-secondary, #ff6a00);
+    color: #ffffff;
+  }
+
+  .home-debts-sort-wrap {
+    display: block;
+    width: 100%;
+    position: relative;
+  }
+
+  .home-debts-sort-wrap .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  .home-debts-sort {
+    width: 100%;
+    max-width: 100%;
+    padding: 8px 12px;
+    border-radius: 10px;
+    border: 1px solid var(--line, #cbd8e6);
+    background: var(--bg-subtle, #f8fafc);
+    color: var(--ink, #0a1e36);
+    font-family: inherit;
+    font-weight: 600;
+    box-sizing: border-box;
+  }
+
+  :root[data-theme="dark"] .home-debts-sort {
+    background: #233037;
+    border-color: #364954;
+    color: #e6f0f4;
+  }
+
+  .home-debts-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .home-debt-card {
+    padding: 11px 12px;
+    border-radius: 11px;
+    border: 1px solid var(--line, #e2e8f0);
+    border-left: 3.5px solid #f59e0b;
+    background: var(--bg-subtle, #f8fafc);
+  }
+
+  .home-debt-card.is-pay {
+    border-left-color: #ef4444;
+  }
+
+  :root[data-theme="dark"] .home-debt-card {
+    background: #202c33;
+    border-color: #31434d;
+  }
+
+  .home-debt-card-top {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .home-debt-party {
+    min-width: 0;
+    flex: 1;
+  }
+
+  .home-debt-party strong {
+    display: block;
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--ink, #0a1e36);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .home-debt-party small {
+    display: block;
+    margin-top: 2px;
+    font-size: 11px;
+    color: var(--muted, #526a75);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .home-debt-amount-col {
+    text-align: right;
+    flex-shrink: 0;
+  }
+
+  .home-debt-amount-col strong {
+    display: block;
+    font-size: 13.5px;
+    font-weight: 800;
+  }
+
+  .home-debt-amount-col .amt-collect {
+    color: #b45309;
+  }
+
+  .home-debt-amount-col .amt-pay {
+    color: #dc2626;
+  }
+
+  :root[data-theme="dark"] .home-debt-amount-col .amt-collect {
+    color: #fbbf24;
+  }
+
+  :root[data-theme="dark"] .home-debt-amount-col .amt-pay {
+    color: #f87171;
+  }
+
+  .home-debt-age {
+    display: inline-block;
+    margin-top: 3px;
+    padding: 1.5px 6px;
+    border-radius: 999px;
+    font-size: 10px;
+    font-weight: 700;
+    background: rgba(100, 116, 139, 0.14);
+    color: var(--muted, #475569);
+  }
+
+  .home-debt-age.is-due {
+    background: rgba(245, 158, 11, 0.16);
+    color: #92400e;
+  }
+
+  .home-debt-age.is-overdue {
+    background: rgba(239, 68, 68, 0.16);
+    color: #b91c1c;
+  }
+
+  :root[data-theme="dark"] .home-debt-age.is-due {
+    color: #fcd34d;
+  }
+
+  :root[data-theme="dark"] .home-debt-age.is-overdue {
+    color: #fca5a5;
+  }
+
+  .home-debt-card-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 9px;
+    padding-top: 8px;
+    border-top: 1px dashed var(--line, #dbe4ee);
+  }
+
+  .home-debt-kind-tag {
+    font-size: 10px;
+    font-weight: 700;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: rgba(245, 158, 11, 0.14);
+    color: #92400e;
+  }
+
+  .home-debt-kind-tag.tag-pay {
+    background: rgba(239, 68, 68, 0.14);
+    color: #991b1b;
+  }
+
+  :root[data-theme="dark"] .home-debt-kind-tag {
+    color: #fcd34d;
+  }
+
+  :root[data-theme="dark"] .home-debt-kind-tag.tag-pay {
+    color: #fca5a5;
+  }
+
+  .home-debt-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .home-debt-btn {
+    padding: 5px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--line, #cbd8e6);
+    background: var(--white, #ffffff);
+    color: var(--ink, #0a1e36);
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  .home-debt-btn.is-primary {
+    background: #0a1e36;
+    border-color: #0a1e36;
+    color: #ffffff;
+  }
+
+  :root[data-theme="dark"] .home-debt-btn {
+    background: #1a2328;
+    border-color: #3a4f5b;
+    color: #e6f0f4;
+  }
+
+  :root[data-theme="dark"] .home-debt-btn.is-primary {
+    background: var(--brand-secondary, #ff6a00);
+    border-color: var(--brand-secondary, #ff6a00);
+    color: #ffffff;
+  }
+
+  .home-debts-empty {
+    padding: 18px 12px;
+    text-align: center;
+    font-size: 12.5px;
+    color: var(--muted, #64748b);
+    border-radius: 10px;
+    border: 1px dashed var(--line, #cbd8e6);
+  }
+
+  .home-debts-more {
+    margin: 10px 0 0;
+    text-align: center;
+    font-size: 11px;
+    color: var(--muted, #64748b);
+  }
+}

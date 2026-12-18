@@ -409,6 +409,7 @@ function canPerformAction(action, element = null) {
     case 'mark-all-notices-read': case 'mark-notice-read': case 'enable-desktop-notifications': case 'open-launch-notices':
     case 'jump-to-expiry': case 'filter-expiry-tab': case 'set-report-tab': case 'set-dashboard-range':
     case 'jump-to-pricelist': case 'toggle-mobile-menu': case 'jump-to-pos-cart':
+    case 'set-home-debts-filter':
     case 'apply-date-range': case 'clear-date-range': case 'clear-sales-filters':
     case 'toggle-filter-panel': case 'clear-product-filters': case 'clear-movement-filters':
     case 'clear-purchase-filters': case 'clear-expense-filters': case 'clear-payment-report-filters':
@@ -2874,16 +2875,27 @@ function refreshBranchNav() {
 }
 
 function refreshBranchSwitcher() {
-  const button = document.getElementById('branch-switch-button');
-  if (!button) return;
   const canSwitch = canSwitchBranches();
-  button.hidden = !canSwitch;
-  if (canSwitch) {
-    const name = activeBranch?.name || state.branch || 'Main branch';
-    button.title = `Active: ${name} (Click to switch branch)`;
-    button.setAttribute('aria-label', `Switch branch, active: ${name}`);
-    const footerLabel = document.getElementById('footer-branch-label');
-    if (footerLabel) footerLabel.textContent = name;
+  const name = activeBranch?.name || state.branch || 'Main branch';
+  const button = document.getElementById('branch-switch-button');
+  if (button) {
+    button.hidden = !canSwitch;
+    if (canSwitch) {
+      button.title = `Active: ${name} (Click to switch branch)`;
+      button.setAttribute('aria-label', `Switch branch, active: ${name}`);
+      const footerLabel = document.getElementById('footer-branch-label');
+      if (footerLabel) footerLabel.textContent = name;
+    }
+  }
+  const mobileBtn = document.getElementById('mobile-branch-switch');
+  if (mobileBtn) {
+    mobileBtn.hidden = !canSwitch;
+    if (canSwitch) {
+      mobileBtn.title = `Active: ${name} (Tap to switch branch)`;
+      mobileBtn.setAttribute('aria-label', `Switch branch, active: ${name}`);
+      const mobileLabel = document.getElementById('mobile-branch-label');
+      if (mobileLabel) mobileLabel.textContent = name;
+    }
   }
 }
 
@@ -3305,8 +3317,11 @@ function openNotificationsPanel(tabOverride = null) {
   }
 }
 
-function openBranchSwitcherPanel() {
-  const button = document.getElementById('branch-switch-button');
+function openBranchSwitcherPanel(anchorEl = null) {
+  const isMobile = window.innerWidth <= 760;
+  const button = anchorEl || (isMobile
+    ? (document.getElementById('mobile-branch-switch') || document.getElementById('mobile-bottom-nav'))
+    : null) || document.getElementById('branch-switch-button');
   if (!button) return;
   document.querySelector('.branch-popover')?.remove();
   document.querySelector('.notifications-popover')?.remove();
@@ -3355,14 +3370,16 @@ function openBranchSwitcherPanel() {
   const rect = button.getBoundingClientRect();
   const margin = 10;
   if (window.innerWidth <= 760) {
-    const bottomOffset = Math.max(56, window.innerHeight - rect.top + 8);
+    const navRect = document.getElementById('mobile-bottom-nav')?.getBoundingClientRect();
+    const anchorTop = rect.height > 0 ? rect.top : (navRect && navRect.height > 0 ? navRect.top : window.innerHeight - 56);
+    const bottomOffset = Math.max(64, window.innerHeight - anchorTop + 8);
     Object.assign(panel.style, {
       bottom: `${bottomOffset}px`,
       left: `${margin}px`,
       right: `${margin}px`,
       width: 'auto',
       top: 'auto',
-      maxHeight: `${Math.max(180, rect.top - 20)}px`
+      maxHeight: `${Math.max(180, anchorTop - 20)}px`
     });
   } else {
     const panelWidth = panel.offsetWidth || 340;
@@ -3447,12 +3464,17 @@ document.getElementById('notifications-button')?.addEventListener('click', event
 document.getElementById('branch-switch-button')?.addEventListener('click', event => {
   event.stopPropagation();
   if (document.querySelector('.branch-popover')) document.querySelector('.branch-popover').remove();
-  else openBranchSwitcherPanel();
+  else openBranchSwitcherPanel(document.getElementById('branch-switch-button'));
+});
+document.getElementById('mobile-branch-switch')?.addEventListener('click', event => {
+  event.stopPropagation();
+  if (document.querySelector('.branch-popover')) document.querySelector('.branch-popover').remove();
+  else openBranchSwitcherPanel(document.getElementById('mobile-branch-switch'));
 });
 document.getElementById('activity-button')?.addEventListener('click', openActivityHistory);
 document.addEventListener('click', event => {
   if (!event.target.closest('.notifications-popover') && !event.target.closest('#notifications-button')) document.querySelector('.notifications-popover')?.remove();
-  if (!event.target.closest('.branch-popover') && !event.target.closest('#branch-switch-button')) document.querySelector('.branch-popover')?.remove();
+  if (!event.target.closest('.branch-popover') && !event.target.closest('#branch-switch-button') && !event.target.closest('#mobile-branch-switch')) document.querySelector('.branch-popover')?.remove();
 });
 
 function syncBackButton() {
@@ -4009,6 +4031,203 @@ function branchSelectField(name, label, selectedId = '', branches = state.branch
   return `<div class="field"><label for="${name}">${label}</label><select id="${name}" name="${name}" required>${branches.map(branch => `<option value="${esc(branch.id)}" ${branch.id === selectedId ? 'selected' : ''}>${esc(branch.name)}</option>`).join('')}</select></div>`;
 }
 
+// Phone-only Debts & Due Payments section on Home
+function renderHomeDebtsSection() {
+  const user = currentWorkspaceUser();
+  const canViewSales = canViewPage('sales', user) || canViewPage('accounting', user) || user.isBootstrap;
+  const canViewPurchases = canViewPage('purchases', user) || canViewPage('accounting', user) || user.isBootstrap;
+  const canViewExpenses = canViewPage('expenses', user) || canViewPage('accounting', user) || user.isBootstrap;
+  if (!canViewSales && !canViewPurchases && !canViewExpenses) return '';
+
+  const savedFilter = localStorage.getItem('tide-erp-home-debts-filter') || 'all';
+  const filter = ['all', 'customers', 'suppliers'].includes(savedFilter) ? savedFilter : 'all';
+  const savedSort = localStorage.getItem('tide-erp-home-debts-sort') || 'oldest';
+  const sort = ['oldest', 'newest', 'highest', 'lowest'].includes(savedSort) ? savedSort : 'oldest';
+
+  const todayStr = today();
+  const todayMs = Date.parse(`${todayStr}T00:00:00Z`) || Date.now();
+  const ageMeta = (dateStr, dueDateStr = '') => {
+    const cleanDue = String(dueDateStr || '').slice(0, 10);
+    const cleanDate = String(dateStr || '').slice(0, 10);
+    if (cleanDue) {
+      const dueMs = Date.parse(`${cleanDue}T00:00:00Z`);
+      if (Number.isFinite(dueMs)) {
+        const diff = Math.floor((todayMs - dueMs) / 86400000);
+        if (diff > 0) return { label: `${diff}d overdue`, cls: 'is-overdue' };
+        if (diff === 0) return { label: 'Due today', cls: 'is-due' };
+        return { label: `Due in ${Math.abs(diff)}d`, cls: 'is-fresh' };
+      }
+    }
+    const baseMs = Date.parse(`${cleanDate}T00:00:00Z`);
+    if (!Number.isFinite(baseMs)) return { label: 'Open', cls: 'is-fresh' };
+    const diff = Math.max(0, Math.floor((todayMs - baseMs) / 86400000));
+    if (diff === 0) return { label: 'Today', cls: 'is-fresh' };
+    if (diff >= 30) return { label: `${diff}d overdue`, cls: 'is-overdue' };
+    return { label: `${diff}d ago`, cls: 'is-due' };
+  };
+
+  const items = [];
+  if (canViewSales) {
+    const allOrders = typeof salesOrderRows === 'function' ? salesOrderRows() : (state.sales || []);
+    const canView = canPerformAction('view-order');
+    const canPay = canPerformAction('add-order-payment');
+    for (const o of allOrders) {
+      if (o.status === 'Draft' || o.status === 'Cancelled') continue;
+      const due = Math.max(0, Number(o.total || 0) - Number(o.paid || 0));
+      if (due <= 0) continue;
+      const dateKey = String(o.date || o.createdAt || '').slice(0, 10);
+      items.push({
+        id: o.id,
+        kind: 'customers',
+        badge: 'Customer',
+        party: o.customer || 'Walk-in customer',
+        ref: o.id || 'Order',
+        dateKey,
+        dueDate: o.dueDate || '',
+        amount: due,
+        paid: Number(o.paid || 0),
+        viewAction: canView ? 'view-order' : '',
+        payAction: canPay ? 'add-order-payment' : '',
+        payLabel: 'Pay'
+      });
+    }
+  }
+  if (canViewPurchases) {
+    const canView = canPerformAction('view-purchase');
+    const canPay = canPerformAction('purchase-payment');
+    for (const p of (state.purchases || [])) {
+      if (p.status !== 'Received') continue;
+      const due = Math.max(0, Number(p.total || 0) - Number(p.returned || 0) - Number(p.paid || 0));
+      if (due <= 0) continue;
+      const dateKey = String(p.date || p.createdAt || '').slice(0, 10);
+      items.push({
+        id: p.id,
+        kind: 'suppliers',
+        badge: 'Supplier',
+        party: p.supplier || 'Supplier',
+        ref: p.id || 'PO',
+        dateKey,
+        dueDate: p.dueDate || '',
+        amount: due,
+        paid: Number(p.paid || 0),
+        viewAction: canView ? 'view-purchase' : '',
+        payAction: canPay ? 'purchase-payment' : '',
+        payLabel: 'Pay'
+      });
+    }
+  }
+  if (canViewExpenses) {
+    const canView = canPerformAction('view-expense');
+    const canPay = canPerformAction('mark-expense-paid');
+    for (const e of (state.expenses || [])) {
+      if (Boolean(e.paid)) continue;
+      const due = Math.max(0, Number(e.amount || e.total || 0));
+      if (due <= 0) continue;
+      const dateKey = String(e.date || e.createdAt || '').slice(0, 10);
+      items.push({
+        id: e.id,
+        kind: 'suppliers',
+        badge: 'Expense',
+        party: e.forWhom || e.purpose || 'Unpaid expense',
+        ref: e.purpose && e.forWhom ? `${e.id || 'EXP'} · ${e.purpose}` : (e.id || 'EXP'),
+        dateKey,
+        dueDate: e.dueDate || '',
+        amount: due,
+        paid: 0,
+        viewAction: canView ? 'view-expense' : '',
+        payAction: canPay ? 'mark-expense-paid' : '',
+        payLabel: 'Mark paid'
+      });
+    }
+  }
+
+  const customerItems = items.filter(i => i.kind === 'customers');
+  const supplierItems = items.filter(i => i.kind === 'suppliers');
+  const toCollect = customerItems.reduce((s, i) => s + i.amount, 0);
+  const toPay = supplierItems.reduce((s, i) => s + i.amount, 0);
+
+  const visible = (filter === 'customers' ? customerItems : filter === 'suppliers' ? supplierItems : items)
+    .slice()
+    .sort((a, b) => {
+      if (sort === 'newest') return b.dateKey.localeCompare(a.dateKey) || b.amount - a.amount;
+      if (sort === 'highest') return b.amount - a.amount || a.dateKey.localeCompare(b.dateKey);
+      if (sort === 'lowest') return a.amount - b.amount || a.dateKey.localeCompare(b.dateKey);
+      return a.dateKey.localeCompare(b.dateKey) || b.amount - a.amount;
+    });
+
+  const shown = visible.slice(0, 40);
+
+  return `
+    <section class="home-debts-section" aria-label="Debts and Due Payments">
+      <div class="home-debts-head">
+        <div>
+          <h2 class="home-debts-title">Debts &amp; Due Payments</h2>
+          <p class="home-debts-sub">${items.length} open balance${items.length === 1 ? '' : 's'} across receivables &amp; payables</p>
+        </div>
+      </div>
+
+      <div class="home-debts-summary">
+        <div class="home-debt-stat stat-collect">
+          <span>To Collect (${customerItems.length})</span>
+          <strong class="font-mono">${money(toCollect)}</strong>
+        </div>
+        <div class="home-debt-stat stat-pay">
+          <span>To Pay (${supplierItems.length})</span>
+          <strong class="font-mono">${money(toPay)}</strong>
+        </div>
+      </div>
+
+      <div class="home-debts-controls">
+        <div class="home-debts-filters" role="group" aria-label="Filter debts">
+          <button type="button" class="home-debt-chip ${filter === 'all' ? 'active' : ''}" data-action="set-home-debts-filter" data-filter="all">All (${items.length})</button>
+          <button type="button" class="home-debt-chip ${filter === 'customers' ? 'active' : ''}" data-action="set-home-debts-filter" data-filter="customers">Customers (${customerItems.length})</button>
+          <button type="button" class="home-debt-chip ${filter === 'suppliers' ? 'active' : ''}" data-action="set-home-debts-filter" data-filter="suppliers">Suppliers (${supplierItems.length})</button>
+        </div>
+        <label class="home-debts-sort-wrap">
+          <span class="sr-only">Sort debts</span>
+          <select id="home-debts-sort" class="home-debts-sort" aria-label="Sort debts and due payments">
+            <option value="oldest" ${sort === 'oldest' ? 'selected' : ''}>Old → New</option>
+            <option value="newest" ${sort === 'newest' ? 'selected' : ''}>New → Old</option>
+            <option value="highest" ${sort === 'highest' ? 'selected' : ''}>High → Low</option>
+            <option value="lowest" ${sort === 'lowest' ? 'selected' : ''}>Low → High</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="home-debts-list">
+        ${shown.length ? shown.map(item => {
+          const age = ageMeta(item.dateKey, item.dueDate);
+          const isCollect = item.kind === 'customers';
+          return `
+            <article class="home-debt-card ${isCollect ? 'is-collect' : 'is-pay'}" data-debt-id="${esc(item.id)}" data-debt-kind="${esc(item.kind)}" data-debt-amount="${item.amount}" data-debt-date="${esc(item.dateKey)}">
+              <div class="home-debt-card-top">
+                <div class="home-debt-party">
+                  <strong>${esc(item.party)}</strong>
+                  <small>${esc(item.ref)}${item.dateKey ? ` · ${dateLabel(item.dateKey)}` : ''}</small>
+                </div>
+                <div class="home-debt-amount-col">
+                  <strong class="font-mono ${isCollect ? 'amt-collect' : 'amt-pay'}">${money(item.amount)}</strong>
+                  <span class="home-debt-age ${age.cls}">${esc(age.label)}</span>
+                </div>
+              </div>
+              <div class="home-debt-card-foot">
+                <span class="home-debt-kind-tag ${isCollect ? 'tag-collect' : 'tag-pay'}">${esc(item.badge)}${item.paid > 0 ? ' · Partial' : ''}</span>
+                <div class="home-debt-actions">
+                  ${item.viewAction ? `<button type="button" class="home-debt-btn" data-action="${esc(item.viewAction)}" data-id="${esc(item.id)}">View</button>` : ''}
+                  ${item.payAction ? `<button type="button" class="home-debt-btn is-primary" data-action="${esc(item.payAction)}" data-id="${esc(item.id)}">${esc(item.payLabel)}</button>` : ''}
+                </div>
+              </div>
+            </article>
+          `;
+        }).join('') : `
+          <div class="home-debts-empty">No open ${filter === 'customers' ? 'customer debts' : filter === 'suppliers' ? 'supplier or expense payables' : 'debts or due payments'} right now.</div>
+        `}
+      </div>
+      ${visible.length > shown.length ? `<p class="home-debts-more">Showing first ${shown.length} of ${visible.length} items. Use Sales, Purchases, or Accounting for the full list.</p>` : ''}
+    </section>
+  `;
+}
+
 // Home Quick-Actions Hub Page
 function renderHome() {
   const hour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Dar_es_Salaam', hour: '2-digit', hourCycle: 'h23' }).format(new Date()));
@@ -4034,6 +4253,8 @@ function renderHome() {
     { page: 'reports', icon: '📊', title: 'Reports', desc: 'Product reports, payments, and financial insights' },
     { page: 'accounting', icon: '◈', title: 'Accounting & Ledger', desc: 'Customer and supplier account balances' },
     { page: 'customers', icon: '💳', title: 'Customers', desc: 'Manage customers and receivables' },
+    { page: 'suppliers', icon: '♧', title: 'Suppliers', desc: 'Manage suppliers and payables', mobileOnly: true },
+    { page: 'users', icon: '👤', title: 'Users & Staff', desc: 'Manage accounts, roles, and access', mobileOnly: true },
     { page: 'branches', icon: '🏢', title: 'Branch Management', desc: 'Manage branches and locations' }
   ];
 
@@ -4086,9 +4307,11 @@ function renderHome() {
         </div>
       </header>
 
+      <div class="mobile-only-home-section mobile-home-notices">${renderNoticeBoard()}</div>
+
       <section class="hub-actions-grid" aria-label="Quick Actions">
         ${visibleActions.length ? visibleActions.map(action => `
-          <button type="button" class="hub-action-box ${action.fast ? 'hub-fast-action' : ''}" ${action.action ? `data-action="${esc(action.action)}"` : `data-page="${esc(action.page)}"`}>
+          <button type="button" class="hub-action-box${action.fast ? ' hub-fast-action' : ''}${action.mobileOnly ? ' is-mobile-only' : ''}" ${action.action ? `data-action="${esc(action.action)}"` : `data-page="${esc(action.page)}"`}>
             <div class="hub-box-icon">${action.icon}</div>
             <strong class="hub-box-title">${esc(action.title)}${action.fast ? '<span class="hub-fast-pill">Fast</span>' : ''}</strong>
             <span class="hub-box-desc">${esc(action.desc)}</span>
@@ -4232,6 +4455,7 @@ function renderHome() {
         </div>
       </section>
       ` : ''}
+      ${canViewFinances ? `<div class="mobile-only-home-section mobile-home-debts">${renderHomeDebtsSection()}</div>` : ''}
     </div>
   `;
 }
@@ -11641,6 +11865,14 @@ function handleAction(button) {
       render();
       break;
     }
+    case 'set-home-debts-filter': {
+      const nextFilter = button.dataset.filter || 'all';
+      if (['all', 'customers', 'suppliers'].includes(nextFilter)) {
+        localStorage.setItem('tide-erp-home-debts-filter', nextFilter);
+        render();
+      }
+      break;
+    }
     case 'new-notice': openNoticeForm(); break;
     case 'mark-notice-read': {
       if (id) markNoticeReadForUser(id);
@@ -13158,6 +13390,14 @@ document.addEventListener('click', event => {
 });
 
 document.addEventListener('change', event => {
+  if (event.target.id === 'home-debts-sort') {
+    const nextSort = event.target.value || 'oldest';
+    if (['oldest', 'newest', 'highest', 'lowest'].includes(nextSort)) {
+      localStorage.setItem('tide-erp-home-debts-sort', nextSort);
+      render();
+    }
+    return;
+  }
   if (event.target.id === 'attachment-file-input') {
     const files = event.target.files;
     handleFilesSelected(files, att => {
@@ -13790,6 +14030,10 @@ sidebarToggleButton?.addEventListener('click', event => {
 });
 
 sidebarBackdrop?.addEventListener('click', closeMobileSidebar);
+document.getElementById('sidebar-mobile-close')?.addEventListener('click', event => {
+  event.stopPropagation();
+  closeMobileSidebar();
+});
 
 document.addEventListener('click', event => {
   if (!isDesktopSidebar() && sidebar?.classList.contains('open')) {
