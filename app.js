@@ -13958,12 +13958,26 @@ function isDesktopSidebar() {
   return window.innerWidth > 760 && (!window.matchMedia || window.matchMedia('(hover: hover) and (pointer: fine)').matches);
 }
 
+function syncMobileTopbarActionsPlacement() {
+  const actions = document.querySelector('.topbar-actions');
+  const mobileHost = document.getElementById('sidebar-mobile-tools');
+  const topbar = document.querySelector('.topbar');
+  if (!actions || !mobileHost || !topbar) return;
+  if (window.innerWidth <= 760) {
+    if (actions.parentElement !== mobileHost) mobileHost.appendChild(actions);
+  } else {
+    if (actions.parentElement !== topbar) topbar.appendChild(actions);
+  }
+}
+
 function updateSidebarUI() {
+  syncMobileTopbarActionsPlacement();
   if (!sidebar) return;
   if (isDesktopSidebar()) {
     // Desktop: completely closed off-screen by default, auto-slides out only on hover
     sidebar.classList.remove('open', 'collapsed');
     sidebarBackdrop?.classList.remove('active');
+    document.body.classList.remove('mobile-sidebar-open');
     if (sidebarToggleButton) {
       sidebarToggleButton.hidden = true;
     }
@@ -13972,6 +13986,7 @@ function updateSidebarUI() {
     sidebar.classList.remove('collapsed', 'hover-expanded');
     const isOpen = sidebar.classList.contains('open');
     sidebarBackdrop?.classList.toggle('active', isOpen);
+    document.body.classList.toggle('mobile-sidebar-open', isOpen);
     if (sidebarToggleButton) {
       sidebarToggleButton.hidden = false;
       const label = isOpen ? 'Close navigation' : 'Open navigation';
@@ -14037,7 +14052,7 @@ document.getElementById('sidebar-mobile-close')?.addEventListener('click', event
 
 document.addEventListener('click', event => {
   if (!isDesktopSidebar() && sidebar?.classList.contains('open')) {
-    if (!sidebar.contains(event.target) && !sidebarToggleButton?.contains(event.target)) {
+    if (!sidebar.contains(event.target) && !sidebarToggleButton?.contains(event.target) && !event.target.closest('.notifications-popover')) {
       closeMobileSidebar();
     }
   }
