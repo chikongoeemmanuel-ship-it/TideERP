@@ -436,9 +436,12 @@ function canPerformAction(action, element = null) {
     case 'delete-party': return user.isBootstrap || (isAdministratorUser(user) && require(type === 'Supplier' ? 'suppliers' : 'customers', 'delete'));
     case 'toggle-party': return require(type === 'Supplier' ? 'suppliers' : 'customers', 'activate');
     case 'view-party-orders': return require(type === 'Supplier' ? 'suppliers' : 'customers', 'order-history');
-    case 'add-cart': case 'cart-qty': case 'clear-cart': return require('pos', 'open');
-    case 'save-pos-draft': case 'resume-pos': return require('pos', 'draft');
-    case 'complete-pos': return require('pos', 'finalize');
+    case 'add-cart': case 'cart-qty': case 'clear-cart':
+    case 'set-pos-sort': case 'set-pos-method': case 'pos-show-all': case 'pos-clear-search':
+    case 'open-pos-cart': case 'close-pos-cart':
+      return require('pos', 'open');
+    case 'save-pos-draft': case 'resume-pos': case 'hold-pos-cart': return require('pos', 'draft');
+    case 'complete-pos': case 'complete-pos-print': return require('pos', 'finalize');
     case 'new-product': return require('inventory', 'add-products');
     case 'edit-product': return require('inventory', 'edit-products');
     case 'delete-product': return require('inventory', 'delete-products');
@@ -4942,34 +4945,264 @@ function activeProducts() {
   return sortProducts(state.products.filter(p => p.status !== 'Draft'));
 }
 
-function productCards(products) {
-  return products.map(p => `
-    <button class="product-card" data-action="add-cart" data-id="${esc(p.id)}">
+let posShowAll = false;
+let posCartSheetOpen = false;
+
+function getPosSortMode() {
+  const saved = localStorage.getItem('tide-erp-pos-sort');
+  if (saved === 'fast' || saved === 'az') return saved;
+  return window.innerWidth <= 760 ? 'fast' : 'az';
+}
+
+function getPosFastMovingScores() {
+  const scores = new Map();
+  const cutoffMs = Date.now() - 60 * 86400000;
+  const rows = typeof salesOrderRows === 'function' ? salesOrderRows() : (state.sales || []);
+  const byName = new Map();
+  for (const p of (state.products || [])) {
+    const k = String(p.name || '').trim().toLowerCase();
+    if (k && !byName.has(k)) byName.set(k, p.id);
+  }
+  for (const r of rows) {
+    if (!r || r.status === 'Draft' || r.status === 'Cancelled') continue;
+    const dt = Date.parse(String(r.date || r.createdAt || '').slice(0, 10) + 'T00:00:00Z');
+    const weight = (Number.isFinite(dt) && dt >= cutoffMs) ? 2 : 1;
+    for (const item of (r.items || [])) {
+      const pid = item.productId || byName.get(String(item.product || item.productName || '').trim().toLowerCase());
+      if (!pid) continue;
+      const qty = Math.max(0, Number(item.qty) || 0);
+      if (qty <= 0) continue;
+      const prev = scores.get(pid) || { score: 0, sold: 0 };
+      prev.score += (qty + 1.5) * weight;
+      prev.sold += qty;
+      scores.set(pid, prev);
+    }
+  }
+  return scores;
+}
+
+function getPosFilteredProducts(term = '', scores = null) {
+  const norm = String(term || '').trim().toLowerCase();
+  const list = activeProducts().filter(p => {
+    if (posCategory && p.category !== posCategory) return false;
+    if (!norm) return true;
+    return `${p.name} ${p.category || ''} ${p.id || ''} ${p.sku || ''} ${p.barcode || ''} ${p.batchNumber || ''}`.toLowerCase().includes(norm);
+  });
+  if (getPosSortMode() === 'fast') {
+    const map = scores || getPosFastMovingScores();
+    list.sort((a, b) => {
+      const aIn = (Number(a.stock) || 0) > 0 ? 1 : 0;
+      const bIn = (Number(b.stock) || 0) > 0 ? 1 : 0;
+      if (bIn !== aIn) return bIn - aIn;
+      const sa = map.get(a.id)?.score || 0;
+      const sb = map.get(b.id)?.score || 0;
+      if (sb !== sa) return sb - sa;
+      return compareProductNames(a.name, b.name) || compareProductNames(a.id, b.id);
+    });
+  }
+  return list;
+}
+
+function productCards(products, options = {}) {
+  const isPhone = window.innerWidth <= 760;
+  const sortMode = getPosSortMode();
+  const scores = options.scores || (sortMode === 'fast' ? getPosFastMovingScores() : null);
+  const cartMap = new Map(posCart.map(l => [l.id, l.qty]));
+  const limit = (!isPhone || posShowAll || options.noLimit) ? products.length : (options.isSearching ? 120 : 80);
+  const slice = products.slice(0, limit);
+  const cards = slice.map((p, idx) => {
+    const qty = cartMap.get(p.id) || 0;
+    const stock = Number(p.stock) || 0;
+    const outOfStock = stock <= 0;
+    const score = scores ? (scores.get(p.id)?.score || 0) : 0;
+    const isTop = sortMode === 'fast' && score > 0 && idx < 12 && !outOfStock;
+    return `
+    <div class="product-card${qty > 0 ? ' in-cart' : ''}${outOfStock ? ' is-oos' : ''}" role="button" tabindex="0" data-action="add-cart" data-id="${esc(p.id)}" data-pos-score="${score.toFixed(1)}">
       <span class="product-swatch">${esc(p.name.slice(0, 1))}</span>
+      <span class="pos-card-flags pos-mobile-only">
+        ${isTop ? '<span class="pos-top-badge">🔥 Top</span>' : '<span></span>'}
+        <span class="pos-card-qty-badge"${qty > 0 ? '' : ' hidden'}>${qty > 0 ? `×${qty}` : ''}</span>
+      </span>
       <strong>${esc(p.name)}</strong>
-      <small>${p.stock} ${esc(p.unit)} in stock</small>
-      <span class="product-price">${money(p.price)}<span style="color:#a1adb2">＋</span></span>
-    </button>
-  `).join('') || `<div class="empty-state">No matching products.</div>`;
+      <small class="${outOfStock ? 'pos-oos-text' : ''}">${outOfStock ? 'Out of stock' : `${stock} ${esc(p.unit)} in stock`}</small>
+      <span class="product-price">${money(p.price)}<span class="pos-add-plus" style="color:#a1adb2">＋</span></span>
+      <div class="pos-inline-stepper pos-mobile-only">
+        <button type="button" class="pos-step-btn" data-action="cart-qty" data-id="${esc(p.id)}" data-delta="-1" aria-label="Decrease quantity">−</button>
+        <input type="number" inputmode="decimal" step="any" min="0" class="pos-qty-input" data-pos-qty-id="${esc(p.id)}" value="${qty > 0 ? qty : 0}" aria-label="Quantity for ${esc(p.name)}">
+        <button type="button" class="pos-step-btn is-plus" data-action="cart-qty" data-id="${esc(p.id)}" data-delta="1" aria-label="Increase quantity">＋</button>
+      </div>
+    </div>
+  `;
+  }).join('');
+  if (!cards) return `<div class="empty-state">No matching products.</div>`;
+  const moreBtn = products.length > limit
+    ? `<button type="button" class="pos-show-all-btn pos-mobile-only" data-action="pos-show-all">Show all ${products.length} products (+${products.length - limit} more)</button>`
+    : '';
+  return cards + moreBtn;
 }
 
 function cartLines() {
   return posCart.map(line => `
-    <div class="cart-line">
+    <div class="cart-line" data-cart-id="${esc(line.id)}">
       <span class="quick-icon">${esc(line.name.slice(0, 1))}</span>
-      <span class="cart-line-copy"><strong>${esc(line.name)}</strong><small>${money(line.price)} each</small></span>
+      <span class="cart-line-copy"><strong>${esc(line.name)}</strong><small>${money(line.price)} each · ${money(line.qty * line.price)}</small></span>
       <span class="qty-control">
-        <button data-action="cart-qty" data-id="${esc(line.id)}" data-delta="-1">−</button>
-        ${line.qty}
-        <button data-action="cart-qty" data-id="${esc(line.id)}" data-delta="1">＋</button>
+        <button type="button" data-action="cart-qty" data-id="${esc(line.id)}" data-delta="-1" aria-label="Decrease quantity">−</button>
+        <input type="number" inputmode="decimal" step="any" min="0" class="cart-qty-input" data-pos-qty-id="${esc(line.id)}" value="${line.qty}" aria-label="Quantity for ${esc(line.name)}">
+        <button type="button" data-action="cart-qty" data-id="${esc(line.id)}" data-delta="1" aria-label="Increase quantity">＋</button>
       </span>
     </div>
   `).join('') || `<div class="empty-state" style="padding:23px">Add a product to begin checkout.</div>`;
 }
 
+function renderMobilePosCartBar(total, totalQty) {
+  if (posCart.length) {
+    return `
+      <div class="mobile-pos-cart-bar">
+        <button type="button" class="mobile-pos-bar-summary" data-action="open-pos-cart">
+          <small>🛒 ${totalQty} item${totalQty === 1 ? '' : 's'} · ${esc(posMethod)}</small>
+          <strong>${money(total)}</strong>
+        </button>
+        <div class="mobile-pos-bar-actions">
+          <button type="button" class="mobile-pos-bar-btn is-cart" data-action="open-pos-cart">Cart</button>
+          <button type="button" class="mobile-pos-bar-btn is-pay" data-action="complete-pos-print">Pay &amp; 🧾</button>
+        </div>
+      </div>
+    `;
+  }
+  if (lastCompletedPosSaleId && (state.orders.some(o => o.id === lastCompletedPosSaleId) || state.sales.some(s => s.id === lastCompletedPosSaleId))) {
+    return `
+      <div class="mobile-pos-reprint-bar">
+        <span>✓ <strong>${esc(lastCompletedPosSaleId)}</strong> saved</span>
+        <button type="button" class="mobile-pos-bar-btn is-cart" data-action="print-thermal-receipt" data-id="${esc(lastCompletedPosSaleId)}">🧾 Reprint</button>
+      </div>
+    `;
+  }
+  return '';
+}
+
+function setPosCartSheetOpen(open) {
+  posCartSheetOpen = Boolean(open) && window.innerWidth <= 760;
+  document.querySelector('.cart-panel')?.classList.toggle('is-sheet-open', posCartSheetOpen);
+  document.getElementById('pos-cart-backdrop')?.classList.toggle('open', posCartSheetOpen);
+  document.body.classList.toggle('pos-sheet-open', posCartSheetOpen);
+}
+
+function syncPosCardEl(productId) {
+  if (!productId) return;
+  const escaped = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(productId) : productId.replace(/"/g, '\\"');
+  const card = document.querySelector(`#pos-products .product-card[data-id="${escaped}"]`);
+  if (!card) return;
+  const line = posCart.find(l => l.id === productId);
+  const qty = line ? line.qty : 0;
+  card.classList.toggle('in-cart', qty > 0);
+  const input = card.querySelector('.pos-qty-input');
+  if (input && document.activeElement !== input) {
+    input.value = String(qty);
+  }
+  const badge = card.querySelector('.pos-card-qty-badge');
+  if (badge) {
+    badge.textContent = qty > 0 ? `×${qty}` : '';
+    badge.hidden = qty <= 0;
+  }
+}
+
+function refreshPosDomInPlace(changedProductId = null) {
+  if (page !== 'pos') { render(); return; }
+  const total = posCart.reduce((sum, line) => sum + line.qty * line.price, 0);
+  const totalQty = posCart.reduce((sum, line) => sum + line.qty, 0);
+  const taxBreakdown = calculateTaxBreakdown(total, state.vatEnabled !== false, state.vatRate || 18);
+
+  if (changedProductId) {
+    syncPosCardEl(changedProductId);
+  } else {
+    document.querySelectorAll('#pos-products .product-card').forEach(el => syncPosCardEl(el.dataset.id));
+  }
+
+  const cartEl = document.getElementById('pos-cart');
+  if (cartEl) {
+    const activeCartQtyId = document.activeElement?.classList?.contains('cart-qty-input') ? document.activeElement.dataset.posQtyId : null;
+    if (activeCartQtyId && changedProductId === activeCartQtyId && posCart.some(l => l.id === activeCartQtyId)) {
+      const line = posCart.find(l => l.id === activeCartQtyId);
+      const escaped = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(activeCartQtyId) : activeCartQtyId.replace(/"/g, '\\"');
+      const copySmall = cartEl.querySelector(`.cart-line[data-cart-id="${escaped}"] .cart-line-copy small`);
+      if (copySmall && line) copySmall.textContent = `${money(line.price)} each · ${money(line.qty * line.price)}`;
+    } else {
+      cartEl.innerHTML = cartLines();
+    }
+  }
+
+  const sub = document.getElementById('pos-cart-subtitle');
+  if (sub) sub.textContent = `${posCart.length} item${posCart.length === 1 ? '' : 's'} (${totalQty} qty)${posDraftOrderId ? ' · draft saved locally' : ''}`;
+
+  const taxHost = document.getElementById('pos-tax-summary');
+  if (taxHost) taxHost.innerHTML = renderTaxSummaryHTML(taxBreakdown, money);
+
+  const empty = !posCart.length;
+  document.querySelectorAll('[data-action="save-pos-draft"], [data-action="hold-pos-cart"]').forEach(b => { b.disabled = empty; });
+  document.querySelectorAll('[data-action="complete-pos"]').forEach(b => {
+    b.disabled = empty;
+    b.textContent = `Complete sale · ${money(total)}`;
+  });
+  document.querySelectorAll('[data-action="complete-pos-print"]').forEach(b => {
+    b.disabled = empty;
+    if (b.classList.contains('pos-sheet-print-btn')) b.textContent = `Pay & 🧾 Print · ${money(total)}`;
+  });
+
+  const barHost = document.getElementById('mobile-pos-cart-bar-host');
+  if (barHost) barHost.innerHTML = renderMobilePosCartBar(total, totalQty);
+
+  if (empty && posCartSheetOpen) setPosCartSheetOpen(false);
+}
+
+function setPosLineQty(id, rawValue, { removeIfZero = false } = {}) {
+  const product = state.products.find(p => p.id === id);
+  if (!product) return;
+  const trimmed = String(rawValue ?? '').trim();
+  if (trimmed === '') {
+    if (removeIfZero) {
+      posCart = posCart.filter(l => l.id !== id);
+      refreshPosDomInPlace(id);
+    }
+    return;
+  }
+  const num = Number(trimmed);
+  if (!Number.isFinite(num) || num < 0) return;
+  if (num <= 0) {
+    if (removeIfZero) {
+      posCart = posCart.filter(l => l.id !== id);
+      refreshPosDomInPlace(id);
+    }
+    return;
+  }
+  const line = posCart.find(l => l.id === id);
+  if (line) line.qty = num;
+  else posCart.push({ id: product.id, name: product.name, price: product.price, qty: num });
+  refreshPosDomInPlace(id);
+}
+
+function holdPOSCart() {
+  if (!posCart.length) return;
+  savePOSDraft();
+  posCart = [];
+  posDraftOrderId = '';
+  posCustomer = 'Walk-in customer';
+  posMethod = 'Cash';
+  setPosCartSheetOpen(false);
+  toast('Order held — ready for next customer');
+  render();
+}
+
 function renderPOS() {
   const total = posCart.reduce((sum, line) => sum + line.qty * line.price, 0);
+  const totalQty = posCart.reduce((sum, line) => sum + line.qty, 0);
   const taxBreakdown = calculateTaxBreakdown(total, state.vatEnabled !== false, state.vatRate || 18);
+  const sortMode = getPosSortMode();
+  const scores = sortMode === 'fast' ? getPosFastMovingScores() : null;
+  const allActive = activeProducts();
+  const filtered = getPosFilteredProducts('', scores);
+  const heldDrafts = (state.orders || []).filter(o => o.source === 'POS' && o.status === 'Draft');
+  const methods = ['Cash', 'M-Pesa', 'Credit', 'Card', 'Bank transfer'];
 
   return `
     ${heading('Point of sale', posDraftOrderId ? `Editing saved draft ${esc(posDraftOrderId)} · ${esc(state.branch)}` : `Fast checkout · ${esc(state.branch)}`, `
@@ -4978,30 +5211,50 @@ function renderPOS() {
       <button class="button" data-page="sales">Sales &amp; orders</button>
       <button class="button" data-action="clear-cart">Clear cart</button>
     `)}
+    ${heldDrafts.length ? `
+      <div class="pos-held-strip pos-mobile-only" aria-label="Held customer orders">
+        <span class="pos-held-label">⏸ Waiting (${heldDrafts.length}):</span>
+        <div class="pos-held-chips">
+          ${heldDrafts.map(d => `
+            <button type="button" class="pos-held-chip${d.id === posDraftOrderId ? ' active' : ''}" data-action="resume-pos" data-id="${esc(d.id)}">
+              ${esc(d.customer === 'Walk-in customer' ? d.id.replace('POS-DRAFT-', '#') : d.customer)} · ${money(d.total || 0)}
+            </button>
+          `).join('')}
+        </div>
+      </div>
+    ` : ''}
     <section class="pos-layout">
       <article class="table-panel">
-        <div class="toolbar">
+        <div class="toolbar pos-toolbar">
           <div class="toolbar-left">
-            <label class="search-box"><input id="pos-search" placeholder="Find product or scan barcode… (/ to search)" aria-label="Search POS products"></label>
+            <label class="search-box pos-search-wrap"><input id="pos-search" placeholder="Find product or scan barcode… (/ to search)" aria-label="Search POS products" autocomplete="off"><button type="button" class="pos-search-clear pos-mobile-only" id="pos-search-clear" data-action="pos-clear-search" aria-label="Clear search" hidden>✕</button></label>
             <button type="button" class="button small" data-action="open-barcode-scanner" data-scan-target="pos" title="Scan product barcode with camera or USB scanner">📷 Scan</button>
             <select class="select-control" id="pos-category">
               <option value="">All categories</option>
-              ${[...new Set(activeProducts().map(p => p.category))].map(c => `<option ${posCategory === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}
+              ${[...new Set(allActive.map(p => p.category))].map(c => `<option ${posCategory === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}
             </select>
+            <div class="pos-sort-toggle pos-mobile-only" role="group" aria-label="Sort products">
+              <button type="button" class="pos-sort-btn${sortMode === 'fast' ? ' active' : ''}" data-action="set-pos-sort" data-sort="fast">🔥 Fast</button>
+              <button type="button" class="pos-sort-btn${sortMode === 'az' ? ' active' : ''}" data-action="set-pos-sort" data-sort="az">A–Z</button>
+            </div>
           </div>
           <div class="toolbar-right">
-            <span class="muted" style="font-size:10px">${activeProducts().length} active products</span>
+            <span class="muted" style="font-size:10px">${allActive.length} active products</span>
           </div>
         </div>
         <div class="product-grid" id="pos-products">
-          ${productCards(activeProducts().filter(p => !posCategory || p.category === posCategory))}
+          ${productCards(filtered, { scores })}
         </div>
-        ${posCart.length ? `<div class="mobile-pos-cart-bar"><div><small>${posCart.reduce((s, l) => s + l.qty, 0)} item${posCart.reduce((s, l) => s + l.qty, 0) === 1 ? '' : 's'} in cart</small><strong>${money(total)}</strong></div><button type="button" class="button small primary" data-action="jump-to-pos-cart">View Cart / Pay →</button></div>` : ''}
+        <div id="mobile-pos-cart-bar-host">${renderMobilePosCartBar(total, totalQty)}</div>
       </article>
-      <aside class="cart-panel panel">
+      <div class="pos-cart-backdrop${posCartSheetOpen ? ' open' : ''}" id="pos-cart-backdrop" data-action="close-pos-cart" aria-hidden="true"></div>
+      <aside class="cart-panel panel${posCartSheetOpen ? ' is-sheet-open' : ''}">
         <div class="panel-header">
-          <div><h2 class="panel-title">Current sale</h2><p class="panel-subtitle">${posCart.length} items · ${posDraftOrderId ? 'draft saved locally' : ''}</p></div>
-          <span class="quick-icon">▦</span>
+          <div><h2 class="panel-title">Current sale</h2><p class="panel-subtitle" id="pos-cart-subtitle">${posCart.length} item${posCart.length === 1 ? '' : 's'} (${totalQty} qty)${posDraftOrderId ? ' · draft saved locally' : ''}</p></div>
+          <div class="pos-cart-head-right">
+            <span class="quick-icon pos-desktop-only">▦</span>
+            <button type="button" class="pos-sheet-close pos-mobile-only" data-action="close-pos-cart" aria-label="Back to products">✕ Back</button>
+          </div>
         </div>
         <div class="field" style="margin-top:15px">
           <label>Customer</label>
@@ -5011,12 +5264,19 @@ function renderPOS() {
           </select>
         </div>
         <div class="cart-list" id="pos-cart">${cartLines()}</div>
-        ${renderTaxSummaryHTML(taxBreakdown, money)}
-        <div class="field">
+        <div id="pos-tax-summary">${renderTaxSummaryHTML(taxBreakdown, money)}</div>
+        <div class="field pos-method-field">
           <label>Payment method</label>
+          <div class="pos-method-chips pos-mobile-only" role="group" aria-label="Payment method">
+            ${methods.map(m => `<button type="button" class="pos-method-chip${posMethod === m ? ' active' : ''}" data-action="set-pos-method" data-method="${esc(m)}">${esc(m === 'Bank transfer' ? 'Bank' : m)}</button>`).join('')}
+          </div>
           <select id="pos-method">
             ${['Cash', 'M-Pesa', 'Bank transfer', 'Card', 'Credit'].map(method => `<option ${posMethod === method ? 'selected' : ''}>${method}</option>`).join('')}
           </select>
+        </div>
+        <div class="pos-sheet-cta-row pos-mobile-only">
+          <button type="button" class="button pos-hold-btn" data-action="hold-pos-cart" ${posCart.length ? '' : 'disabled'}>⏸ Hold</button>
+          <button type="button" class="button primary pos-sheet-print-btn" data-action="complete-pos-print" ${posCart.length ? '' : 'disabled'}>Pay &amp; 🧾 Print · ${money(total)}</button>
         </div>
         <button class="button primary" data-action="complete-pos" ${posCart.length ? '' : 'disabled'}>Complete sale · ${money(total)}</button>
         ${lastCompletedPosSaleId && (state.orders.some(o => o.id === lastCompletedPosSaleId) || state.sales.some(s => s.id === lastCompletedPosSaleId)) ? `
@@ -5037,7 +5297,11 @@ function addToCart(id) {
   const line = posCart.find(l => l.id === id);
   if (line) line.qty++;
   else posCart.push({ id: product.id, name: product.name, price: product.price, qty: 1 });
-  render();
+  const nextQty = line ? line.qty : 1;
+  if ((Number(product.stock) || 0) < nextQty) {
+    toast(`Only ${Number(product.stock) || 0} ${product.unit || ''} of ${product.name} in stock`);
+  }
+  refreshPosDomInPlace(id);
 }
 
 function savePOSDraft() {
@@ -5168,10 +5432,13 @@ function completePOS() {
   posCustomer = 'Walk-in customer';
   posMethod = 'Cash';
   posCategory = '';
+  posCartSheetOpen = false;
+  document.body.classList.remove('pos-sheet-open');
   saveState();
   syncProductsBatchToCloud(changedProducts);
   toast(`Sale ${sale.id} completed successfully`);
   render();
+  return sale.id;
 }
 
 function resumePOSDraft(id) {
@@ -5921,7 +6188,10 @@ function handleBarcodeScanned(rawCode, target = activeBarcodeTarget) {
       }
       addToCart(match.id);
       const posSearch = document.getElementById('pos-search');
-      if (posSearch) posSearch.value = '';
+      if (posSearch) {
+        posSearch.value = '';
+        posSearch.dispatchEvent(new Event('input', { bubbles: true }));
+      }
       try {
         if (getNotificationSoundConfig().enabled) playNotificationSound('pulse', 0.25);
       } catch {}
@@ -12604,16 +12874,66 @@ function handleAction(button) {
       if (line) {
         line.qty += Number(button.dataset.delta);
         if (line.qty <= 0) posCart = posCart.filter(x => x.id !== id);
-        render();
+        refreshPosDomInPlace(id);
       }
       break;
     }
     case 'clear-cart':
-      posCart = []; posDraftOrderId = ''; posCustomer = 'Walk-in customer'; posMethod = 'Cash'; render();
+      posCart = []; posDraftOrderId = ''; posCustomer = 'Walk-in customer'; posMethod = 'Cash';
+      setPosCartSheetOpen(false);
+      refreshPosDomInPlace();
       break;
     case 'complete-pos': completePOS(); break;
+    case 'complete-pos-print': {
+      const saleId = completePOS();
+      if (saleId && canPerformAction('print-thermal-receipt')) {
+        printThermalReceipt(saleId);
+      }
+      break;
+    }
     case 'save-pos-draft': savePOSDraft(); break;
+    case 'hold-pos-cart': holdPOSCart(); break;
     case 'resume-pos': resumePOSDraft(id); break;
+    case 'set-pos-sort': {
+      const next = button.dataset.sort === 'az' ? 'az' : 'fast';
+      localStorage.setItem('tide-erp-pos-sort', next);
+      posShowAll = false;
+      render();
+      break;
+    }
+    case 'set-pos-method': {
+      const next = button.dataset.method || 'Cash';
+      posMethod = next;
+      const sel = document.getElementById('pos-method');
+      if (sel) sel.value = next;
+      document.querySelectorAll('.pos-method-chip').forEach(c => c.classList.toggle('active', c.dataset.method === next));
+      const total = posCart.reduce((s, l) => s + l.qty * l.price, 0);
+      const totalQty = posCart.reduce((s, l) => s + l.qty, 0);
+      const barHost = document.getElementById('mobile-pos-cart-bar-host');
+      if (barHost) barHost.innerHTML = renderMobilePosCartBar(total, totalQty);
+      break;
+    }
+    case 'pos-show-all': {
+      posShowAll = true;
+      const term = document.getElementById('pos-search')?.value || '';
+      const grid = document.getElementById('pos-products');
+      if (grid) {
+        grid.innerHTML = productCards(getPosFilteredProducts(term), { isSearching: Boolean(term.trim()), noLimit: true });
+        refreshPermissionVisibility();
+      }
+      break;
+    }
+    case 'pos-clear-search': {
+      const input = document.getElementById('pos-search');
+      if (input) {
+        input.value = '';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        input.focus();
+      }
+      break;
+    }
+    case 'open-pos-cart': setPosCartSheetOpen(true); break;
+    case 'close-pos-cart': setPosCartSheetOpen(false); break;
     case 'set-report-period': {
       const period = button.dataset.period;
       if (['weekly', 'monthly', 'annual'].includes(period)) { reportPeriod = period; render(); }
@@ -12928,7 +13248,8 @@ function handleAction(button) {
       break;
     }
     case 'jump-to-pos-cart': {
-      document.querySelector('.cart-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      if (window.innerWidth <= 760) setPosCartSheetOpen(true);
+      else document.querySelector('.cart-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       break;
     }
     case 'jump-to-pricelist': {
@@ -13385,6 +13706,7 @@ document.addEventListener('click', event => {
     setPage(nav.dataset.page);
     return;
   }
+  if (event.target.matches('.pos-qty-input, .cart-qty-input')) return;
   const action = event.target.closest('[data-action]');
   if (action) handleAction(action);
 });
@@ -13618,11 +13940,18 @@ document.addEventListener('input', event => {
     }, delay);
   }
   if (event.target.id === 'pos-search') {
-    const term = event.target.value.toLowerCase();
-    document.getElementById('pos-products').innerHTML = productCards(
-      activeProducts().filter(p => (!posCategory || p.category === posCategory) && `${p.name} ${p.category} ${p.id}`.toLowerCase().includes(term))
-    );
-    refreshPermissionVisibility();
+    const term = event.target.value || '';
+    const clearBtn = document.getElementById('pos-search-clear');
+    if (clearBtn) clearBtn.hidden = !term;
+    posShowAll = false;
+    const grid = document.getElementById('pos-products');
+    if (grid) {
+      grid.innerHTML = productCards(getPosFilteredProducts(term), { isSearching: Boolean(term.trim()) });
+      refreshPermissionVisibility();
+    }
+  }
+  if (event.target.matches('.pos-qty-input, .cart-qty-input')) {
+    setPosLineQty(event.target.dataset.posQtyId, event.target.value, { removeIfZero: false });
   }
   if (event.target.classList.contains('stocktake-qty-input')) {
     const row = event.target.closest('tr[data-product-id]');
@@ -13794,7 +14123,11 @@ document.addEventListener('change', event => {
   }
   if (event.target.id === 'pos-category') {
     posCategory = event.target.value;
+    posShowAll = false;
     render();
+  }
+  if (event.target.matches('.pos-qty-input, .cart-qty-input')) {
+    setPosLineQty(event.target.dataset.posQtyId, event.target.value, { removeIfZero: true });
   }
   if (event.target.id === 'pos-customer') posCustomer = event.target.value;
   if (event.target.id === 'pos-method') posMethod = event.target.value;
@@ -13901,6 +14234,12 @@ document.getElementById('app-modal')?.addEventListener('close', () => {
 
 document.addEventListener('keydown', event => {
   if (isScreenLocked()) return;
+  if (event.target?.matches?.('.pos-qty-input, .cart-qty-input') && event.key === 'Enter') {
+    event.preventDefault();
+    setPosLineQty(event.target.dataset.posQtyId, event.target.value, { removeIfZero: true });
+    event.target.blur();
+    return;
+  }
   if (event.target?.id === 'pos-search' && event.key === 'Enter') {
     const raw = String(event.target.value || '').trim();
     if (raw) {
