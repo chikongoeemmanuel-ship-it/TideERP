@@ -5911,18 +5911,17 @@ function mobileSalesCards(rows) {
     const dueAmount = Math.max(0, total - paid);
     const paymentStatus = orderPaymentStatus(order);
     const meta = resolveRecordCreatedMeta(order);
-    const showDue = (paymentStatus === 'Partially paid' || paymentStatus === 'Due' || !draft) && dueAmount > 0;
-    const dueCls = paymentStatus === 'Partially paid' ? 'is-partial' : 'is-due';
+    const dueCls = dueAmount <= 0 ? 'is-clear' : (paymentStatus === 'Partially paid' ? 'is-partial' : 'is-due');
+    const deliveryBadge = hasDiscrepancies
+      ? `<button type="button" class="mob-sc-delivery ${unresolvedCount > 0 ? 'has-open' : 'is-resolved'}" data-action="manage-delivery-issues" data-id="${esc(order.id)}" title="Manage delivery mistakes">${unresolvedCount > 0 ? '⚠️' : '✓'} ${discrepancies.length} mistake${discrepancies.length > 1 ? 's' : ''}${unresolvedCount > 0 ? ` (${unresolvedCount} open)` : ''}</button>`
+      : `<button type="button" class="mob-sc-delivery is-clean" data-action="manage-delivery-issues" data-id="${esc(order.id)}" title="No delivery mistakes reported">✓ Delivery OK</button>`;
 
     return `
       <article class="mob-sales-card${hasDiscrepancies ? ' has-issue' : ''}" data-order-id="${esc(order.id)}">
-        <div class="mob-sc-top">
-          <div class="mob-sc-customer-wrap">
-            <strong class="mob-sc-customer">${esc(order.customer || 'Walk-in customer')}</strong>
-            <span class="mob-sc-src">${pos ? 'POS' : 'Order'}</span>
-          </div>
-          <div class="mob-sc-right">
-            <strong class="mob-sc-total font-mono">${money(total)}</strong>
+        <div class="mob-sc-meta">
+          <span class="mob-sc-date">📅 ${dateLabel(order.date)}${meta.timeText ? ` · ${esc(meta.timeText)}` : ''}</span>
+          <div class="mob-sc-top-right">
+            ${meta.createdBy ? `<span class="row-actor-pill mob-sc-actor">${esc(meta.createdBy)}</span>` : ''}
             <details class="order-actions sales-order-actions">
               <summary aria-label="Actions for ${esc(order.id)}" title="Order actions">⋮</summary>
               <div class="order-actions-menu">
@@ -5940,17 +5939,33 @@ function mobileSalesCards(rows) {
             </details>
           </div>
         </div>
-        <div class="mob-sc-meta">
-          <span class="mob-sc-id-date"><span class="mob-sc-id">${esc(order.id)}</span> · ${dateLabel(order.date)}${meta.timeText ? ` ${esc(meta.timeText)}` : ''}</span>
-          ${meta.createdBy ? `<span class="row-actor-pill mob-sc-actor">${esc(meta.createdBy)}</span>` : ''}
+        <div class="mob-sc-identity">
+          <div class="mob-sc-customer-wrap">
+            <strong class="mob-sc-customer">${esc(order.customer || 'Walk-in customer')}</strong>
+            <span class="mob-sc-src">${pos ? 'POS' : 'Order'}</span>
+          </div>
+          <span class="mob-sc-id">${esc(order.id)}</span>
+        </div>
+        <div class="mob-sc-amounts">
+          <div class="mob-sc-amt-box">
+            <small>Sales amount</small>
+            <strong class="font-mono">${money(total)}</strong>
+          </div>
+          <div class="mob-sc-amt-box">
+            <small>Amount paid</small>
+            <strong class="font-mono is-paid-val">${money(paid)}</strong>
+          </div>
+          <div class="mob-sc-amt-box">
+            <small>Sales due</small>
+            <strong class="font-mono ${dueCls}">${money(dueAmount)}</strong>
+          </div>
         </div>
         <div class="mob-sc-pills">
-          <span class="status-pill ${statusClass(order.status)}">${esc(order.status)}</span>
-          <span class="status-pill ${orderPaymentClass(order)}">${esc(paymentStatus)}</span>
           <span class="status-pill ${methodPillClass(order)}">${esc(method)}</span>
-          ${showDue ? `<span class="mob-sc-due ${dueCls}">Due ${money(dueAmount)}</span>` : ''}
+          <span class="status-pill ${orderPaymentClass(order)}">${esc(paymentStatus)}</span>
+          <span class="status-pill ${statusClass(order.status)}">${esc(order.status)}</span>
+          ${deliveryBadge}
           ${attCount > 0 ? `<span class="status-pill status-attachment">📎 ${attCount}</span>` : ''}
-          ${hasDiscrepancies ? `<span class="status-pill status-issue">${unresolvedCount > 0 ? '⚠️' : '✓'} ${discrepancies.length} issue${discrepancies.length > 1 ? 's' : ''}</span>` : ''}
         </div>
       </article>
     `;
