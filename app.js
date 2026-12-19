@@ -4276,7 +4276,7 @@ function renderHome() {
 
   const todayStr = today();
   const allOrders = typeof salesOrderRows === 'function' ? salesOrderRows() : (state.sales || []);
-  const todayOrders = allOrders.filter(r => (r.date || '').slice(0, 10) === todayStr && r.status !== 'Draft' && r.status !== 'Cancelled');
+  const todayOrders = allOrders.filter(r => (r.date || '').slice(0, 10) === todayStr && r.status !== 'Cancelled' && !(r.source === 'POS' && r.status === 'Draft'));
   const totalRevenueToday = todayOrders.reduce((sum, r) => sum + Number(r.total || 0), 0);
   const orderCountToday = todayOrders.length;
   const avgSale = orderCountToday > 0 ? Math.round(totalRevenueToday / orderCountToday) : 0;
@@ -4487,7 +4487,7 @@ function dashboardRangeWindow(range = dashboardRange) {
 
 function allFinalizedSales() {
   const rows = typeof salesOrderRows === 'function' ? salesOrderRows() : (state.sales || []);
-  return rows.filter(r => r && r.status !== 'Draft' && r.status !== 'Cancelled');
+  return rows.filter(r => r && r.status !== 'Cancelled' && !(r.source === 'POS' && r.status === 'Draft'));
 }
 
 function dashboardSales(range = dashboardRange) {
@@ -5103,7 +5103,7 @@ function renderDashboard() {
     ${(canSales || canReports) ? `
     <section class="dashboard-grid">
       <article class="panel">
-        <div class="panel-header"><div><h2 class="panel-title">${getDashChartConfig().showOutflow ? 'Sales &amp; Cash Outflow' : 'Sales Comparison'}</h2><p class="panel-subtitle">Comparable ${getDashChartConfig().granularity} sales amount · amount vs ${getDashChartConfig().granularity === 'daily' ? 'days' : getDashChartConfig().granularity === 'monthly' ? 'months' : 'years'}</p></div><div class="legend"><span><i style="background:#087f9d"></i>Sales</span>${getDashChartConfig().showOutflow ? '<span><i style="background:#ff6a00"></i>Purchases &amp; Expenses</span>' : ''}</div></div>
+        <div class="panel-header"><div><h2 class="panel-title">Sales</h2><p class="panel-subtitle">${getDashChartConfig().granularity === 'daily' ? 'Daily sales · amount vs days' : getDashChartConfig().granularity === 'monthly' ? 'Monthly sales · amount vs months' : 'Yearly sales · amount vs years'}</p></div><div class="legend"><span><i style="background:#087f9d"></i>Sales</span>${getDashChartConfig().showOutflow ? '<span><i style="background:#ff6a00"></i>Purchases &amp; Expenses</span>' : ''}</div></div>
         ${barChart()}
       </article>
       <article class="panel">
@@ -5157,7 +5157,7 @@ function getPosFastMovingScores() {
     if (k && !byName.has(k)) byName.set(k, p.id);
   }
   for (const r of rows) {
-    if (!r || r.status === 'Draft' || r.status === 'Cancelled') continue;
+    if (!r || r.status === 'Cancelled' || (r.source === 'POS' && r.status === 'Draft')) continue;
     const dt = Date.parse(String(r.date || r.createdAt || '').slice(0, 10) + 'T00:00:00Z');
     const weight = (Number.isFinite(dt) && dt >= cutoffMs) ? 2 : 1;
     for (const item of (r.items || [])) {
