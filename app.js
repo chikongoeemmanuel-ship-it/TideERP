@@ -495,7 +495,7 @@ function canPerformAction(action, element = null) {
     case 'export-inventory': return page === 'reports' ? require('reports', 'export') : require('inventory', 'export');
     case 'export-ledger': return page === 'reports' ? require('reports', 'export') : require('accounting', 'export');
     case 'remove-company-logo': return require('settings', 'edit-logo');
-    case 'reset-brand-colors': case 'pick-brand-swatch': return user.isBootstrap || isAdministratorUser(user);
+    case 'reset-brand-colors': case 'pick-brand-swatch': case 'apply-theme-preset': case 'save-brand-colors-now': return user.isBootstrap || isAdministratorUser(user);
     case 'approve-notice': case 'reject-notice': case 'pin-notice': case 'edit-notice': return user.isBootstrap || isAdministratorUser(user);
     case 'delete-notice': return true; // Handler checks Admin or own pending notice
     case 'clear-trash': case 'restore-trash': return user.isBootstrap || (isAdministratorUser(user) && require('settings', 'edit-company'));
@@ -2034,13 +2034,32 @@ function updateConnection() {
 }
 
 const BRAND_COLORS_KEY = 'tide-erp-brand-colors';
-const DEFAULT_BRAND_COLORS = { primary: '#0a1e36', secondary: '#ff6a00' };
+const DEFAULT_BRAND_COLORS = { primary: '#0a1e36', secondary: '#ff6a00', canvas: '#f4f7fa', chart: '#087f9d' };
+
+const THEME_COLOR_PRESETS = [
+  { id: 'tide-classic', name: 'Tide Classic', primary: '#0a1e36', secondary: '#ff6a00', canvas: '#f4f7fa', chart: '#087f9d' },
+  { id: 'pharmacy-emerald', name: 'Pharmacy Emerald', primary: '#0b3b2c', secondary: '#10b981', canvas: '#f2faf6', chart: '#059669' },
+  { id: 'ocean-cobalt', name: 'Ocean Cobalt', primary: '#0f2952', secondary: '#0284c7', canvas: '#f2f7fc', chart: '#0ea5e9' },
+  { id: 'clinical-teal', name: 'Clinical Teal', primary: '#0a323b', secondary: '#06b6d4', canvas: '#f1f9fa', chart: '#0891b2' },
+  { id: 'royal-amethyst', name: 'Royal Amethyst', primary: '#1e1b4b', secondary: '#7c3aed', canvas: '#f6f4fc', chart: '#8b5cf6' },
+  { id: 'sunset-crimson', name: 'Sunset Crimson', primary: '#450a1a', secondary: '#e11d48', canvas: '#fdf4f5', chart: '#f43f5e' },
+  { id: 'obsidian-gold', name: 'Obsidian Gold', primary: '#18181b', secondary: '#d97706', canvas: '#faf8f3', chart: '#b45309' },
+  { id: 'savannah-terracotta', name: 'Savannah Clay', primary: '#3b1d14', secondary: '#ea580c', canvas: '#fbf6f2', chart: '#c2410c' },
+  { id: 'nordic-slate', name: 'Nordic Slate', primary: '#1e293b', secondary: '#4f46e5', canvas: '#f5f7fb', chart: '#3b82f6' },
+  { id: 'ruby-rose', name: 'Ruby & Rose', primary: '#3b0724', secondary: '#db2777', canvas: '#fcf3f8', chart: '#ec4899' },
+  { id: 'olive-botanical', name: 'Olive Botanical', primary: '#1f3319', secondary: '#65a30d', canvas: '#f6f9f2', chart: '#4d7c0f' },
+  { id: 'midnight-mono', name: 'Midnight Steel', primary: '#0f172a', secondary: '#0e7490', canvas: '#f4f6f8', chart: '#334155' }
+];
 
 function clampByte(n) { return Math.max(0, Math.min(255, Math.round(n))); }
 function parseHex(hex) {
   const clean = String(hex || '').replace('#', '').trim();
   if (!/^[0-9a-fA-F]{6}$/.test(clean)) return null;
   return [parseInt(clean.slice(0, 2), 16), parseInt(clean.slice(2, 4), 16), parseInt(clean.slice(4, 6), 16)];
+}
+function normalizeHex(hex, fallback) {
+  const clean = String(hex || '').trim().replace(/^#?/, '#');
+  return parseHex(clean) ? clean.toLowerCase() : fallback;
 }
 function adjustHex(hex, delta) {
   const rgb = parseHex(hex);
@@ -2053,9 +2072,54 @@ function hexToRgba(hex, alpha) {
   return `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${alpha})`;
 }
 
-function applyBrandColors(primaryHex, secondaryHex, cacheLocally = true) {
-  const primary = parseHex(primaryHex) ? primaryHex : (state?.themeColors?.primary || DEFAULT_BRAND_COLORS.primary);
-  const secondary = parseHex(secondaryHex) ? secondaryHex : (state?.themeColors?.secondary || DEFAULT_BRAND_COLORS.secondary);
+function readBrandColorInputs() {
+  const get = (id, key) => normalizeHex(
+    document.getElementById(id)?.value,
+    state?.themeColors?.[key] || DEFAULT_BRAND_COLORS[key]
+  );
+  return {
+    primary: get('setting-primary-color', 'primary'),
+    secondary: get('setting-secondary-color', 'secondary'),
+    canvas: get('setting-canvas-color', 'canvas'),
+    chart: get('setting-chart-color', 'chart')
+  };
+}
+
+function syncBrandColorControlsUI(colors) {
+  const map = [
+    ['primary', 'setting-primary-color', 'setting-primary-hex'],
+    ['secondary', 'setting-secondary-color', 'setting-secondary-hex'],
+    ['canvas', 'setting-canvas-color', 'setting-canvas-hex'],
+    ['chart', 'setting-chart-color', 'setting-chart-hex']
+  ];
+  for (const [key, colorId, hexId] of map) {
+    const val = normalizeHex(colors[key], DEFAULT_BRAND_COLORS[key]);
+    const colorEl = document.getElementById(colorId);
+    const hexEl = document.getElementById(hexId);
+    if (colorEl && colorEl.value.toLowerCase() !== val) colorEl.value = val;
+    if (hexEl && document.activeElement !== hexEl) hexEl.value = val.toUpperCase();
+  }
+  const preview = document.getElementById('theme-live-preview');
+  if (preview) {
+    preview.style.setProperty('--pv-primary', colors.primary);
+    preview.style.setProperty('--pv-secondary', colors.secondary);
+    preview.style.setProperty('--pv-canvas', colors.canvas);
+    preview.style.setProperty('--pv-chart', colors.chart);
+  }
+  document.querySelectorAll('.theme-preset-card').forEach(card => {
+    const match = card.dataset.primary === colors.primary
+      && card.dataset.secondary === colors.secondary
+      && card.dataset.canvas === colors.canvas
+      && card.dataset.chart === colors.chart;
+    card.classList.toggle('active', match);
+  });
+}
+
+function applyBrandColors(primaryHex, secondaryHex, cacheLocally = true, extra = {}) {
+  const primary = normalizeHex(primaryHex, state?.themeColors?.primary || DEFAULT_BRAND_COLORS.primary);
+  const secondary = normalizeHex(secondaryHex, state?.themeColors?.secondary || DEFAULT_BRAND_COLORS.secondary);
+  const canvas = normalizeHex(extra?.canvas, state?.themeColors?.canvas || DEFAULT_BRAND_COLORS.canvas);
+  const chart = normalizeHex(extra?.chart, state?.themeColors?.chart || DEFAULT_BRAND_COLORS.chart);
   const root = document.documentElement;
   const isDark = root.dataset.theme === 'dark';
 
@@ -2068,6 +2132,11 @@ function applyBrandColors(primaryHex, secondaryHex, cacheLocally = true) {
   root.style.setProperty('--brand-secondary-dark', adjustHex(secondary, -24));
   root.style.setProperty('--brand-secondary-soft', hexToRgba(secondary, isDark ? 0.2 : 0.13));
   root.style.setProperty('--brand-secondary-glow', hexToRgba(secondary, 0.36));
+
+  root.style.setProperty('--brand-canvas', canvas);
+  root.style.setProperty('--brand-chart', chart);
+  root.style.setProperty('--brand-chart-light', adjustHex(chart, 24));
+  root.style.setProperty('--brand-chart-peak', adjustHex(chart, 42));
 
   root.style.setProperty('--orange', secondary);
   root.style.setProperty('--orange-dark', adjustHex(secondary, -24));
@@ -2086,7 +2155,7 @@ function applyBrandColors(primaryHex, secondaryHex, cacheLocally = true) {
 
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', primary);
   if (cacheLocally) {
-    safeStorageSet(BRAND_COLORS_KEY, JSON.stringify({ primary, secondary }));
+    safeStorageSet(BRAND_COLORS_KEY, JSON.stringify({ primary, secondary, canvas, chart }));
   }
 }
 
@@ -5103,7 +5172,7 @@ function renderDashboard() {
     ${(canSales || canReports) ? `
     <section class="dashboard-grid">
       <article class="panel">
-        <div class="panel-header"><div><h2 class="panel-title">Sales</h2><p class="panel-subtitle">${getDashChartConfig().granularity === 'daily' ? 'Daily sales · amount vs days' : getDashChartConfig().granularity === 'monthly' ? 'Monthly sales · amount vs months' : 'Yearly sales · amount vs years'}</p></div><div class="legend"><span><i style="background:#087f9d"></i>Sales</span>${getDashChartConfig().showOutflow ? '<span><i style="background:#ff6a00"></i>Purchases &amp; Expenses</span>' : ''}</div></div>
+        <div class="panel-header"><div><h2 class="panel-title">Sales</h2><p class="panel-subtitle">${getDashChartConfig().granularity === 'daily' ? 'Daily sales · amount vs days' : getDashChartConfig().granularity === 'monthly' ? 'Monthly sales · amount vs months' : 'Yearly sales · amount vs years'}</p></div><div class="legend"><span><i style="background:var(--brand-chart, #087f9d)"></i>Sales</span>${getDashChartConfig().showOutflow ? '<span><i style="background:#ff6a00"></i>Purchases &amp; Expenses</span>' : ''}</div></div>
         ${barChart()}
       </article>
       <article class="panel">
@@ -9842,55 +9911,107 @@ function renderSettings() {
         </div>
 
         <div class="settings-section">
-          <h2>Brand Theme Colors</h2>
+          <h2>Theme &amp; Brand Colors</h2>
           ${isWorkspaceAdministrator() ? (() => {
-            const pColor = state.themeColors?.primary || DEFAULT_BRAND_COLORS.primary;
-            const sColor = state.themeColors?.secondary || DEFAULT_BRAND_COLORS.secondary;
+            const pColor = normalizeHex(state.themeColors?.primary, DEFAULT_BRAND_COLORS.primary);
+            const sColor = normalizeHex(state.themeColors?.secondary, DEFAULT_BRAND_COLORS.secondary);
+            const cColor = normalizeHex(state.themeColors?.canvas, DEFAULT_BRAND_COLORS.canvas);
+            const gColor = normalizeHex(state.themeColors?.chart, DEFAULT_BRAND_COLORS.chart);
             const primaryPresets = [
-              ['#0a1e36', 'Midnight Navy (Default)'],
-              ['#1e293b', 'Deep Slate'],
-              ['#0b3b2c', 'Forest Emerald'],
-              ['#1e1b4b', 'Royal Indigo'],
-              ['#18181b', 'Charcoal Black'],
-              ['#4a0e1e', 'Deep Burgundy']
+              ['#0a1e36', 'Midnight Navy (Default)'], ['#0f2952', 'Ocean Cobalt'], ['#1e293b', 'Deep Slate'],
+              ['#0b3b2c', 'Forest Emerald'], ['#0a323b', 'Clinical Teal'], ['#1f3319', 'Dark Moss'],
+              ['#1e1b4b', 'Royal Indigo'], ['#3b0724', 'Plum Berry'], ['#450a1a', 'Deep Burgundy'],
+              ['#3b1d14', 'Warm Espresso'], ['#18181b', 'Charcoal Black'], ['#0f172a', 'Jet Midnight']
             ];
             const secondaryPresets = [
-              ['#ff6a00', 'Vibrant Orange (Default)'],
-              ['#0284c7', 'Ocean Blue'],
-              ['#059669', 'Emerald Green'],
-              ['#dc2626', 'Crimson Red'],
-              ['#d97706', 'Gold Amber'],
-              ['#7c3aed', 'Electric Violet']
+              ['#ff6a00', 'Vibrant Orange (Default)'], ['#0284c7', 'Ocean Blue'], ['#06b6d4', 'Bright Aqua'],
+              ['#10b981', 'Emerald Green'], ['#65a30d', 'Botanical Lime'], ['#d97706', 'Gold Amber'],
+              ['#ea580c', 'Terracotta'], ['#e11d48', 'Rose Red'], ['#dc2626', 'Crimson Red'],
+              ['#db2777', 'Magenta Pink'], ['#7c3aed', 'Electric Violet'], ['#4f46e5', 'Royal Indigo']
             ];
-            return `
-              <p class="panel-subtitle" style="margin:0 0 10px">Customize the system's Primary color (sidebar, headers, dark cards) and Secondary color (buttons, active tabs, accents) for all users in your workspace.</p>
-              <div class="brand-color-grid">
-                <div class="color-picker-card">
-                  <label for="setting-primary-color" style="font-weight:700;font-size:13px">Primary Color</label>
-                  <div class="color-picker-input-row">
-                    <input type="color" id="setting-primary-color" name="setting-primary-color" value="${esc(pColor)}">
-                    <span class="color-hex-tag" id="setting-primary-hex">${esc(pColor)}</span>
-                  </div>
-                  <div class="color-swatch-row">
-                    ${primaryPresets.map(([hex, label]) => `<button type="button" class="color-swatch-btn" data-action="pick-brand-swatch" data-swatch-target="primary" data-swatch-color="${hex}" style="background:${hex}" title="${esc(label)}"></button>`).join('')}
-                  </div>
+            const canvasPresets = [
+              ['#f4f7fa', 'Cool Ice (Default)'], ['#ffffff', 'Pure White'], ['#f2f7fc', 'Sky Mist'],
+              ['#f1f9fa', 'Aqua Tint'], ['#f2faf6', 'Mint Mist'], ['#f6f9f2', 'Sage Tint'],
+              ['#faf8f3', 'Warm Sand'], ['#fbf6f2', 'Soft Cream'], ['#fff6f0', 'Peach Tint'],
+              ['#fdf4f5', 'Rose Blush'], ['#fcf3f8', 'Soft Pink'], ['#f6f4fc', 'Lavender Mist']
+            ];
+            const chartPresets = [
+              ['#087f9d', 'Tide Teal (Default)'], ['#0ea5e9', 'Sky Cyan'], ['#2563eb', 'Royal Blue'],
+              ['#059669', 'Emerald'], ['#16a34a', 'Leaf Green'], ['#4d7c0f', 'Olive'],
+              ['#d97706', 'Amber Gold'], ['#ea580c', 'Sunset Orange'], ['#e11d48', 'Crimson'],
+              ['#ec4899', 'Hot Pink'], ['#8b5cf6', 'Amethyst'], ['#334155', 'Steel Slate']
+            ];
+            const renderPickerCard = (key, label, hint, val, swatches) => `
+              <div class="color-picker-card">
+                <div class="color-picker-card-head">
+                  <label for="setting-${key}-color">${esc(label)}</label>
+                  <small>${esc(hint)}</small>
                 </div>
-                <div class="color-picker-card">
-                  <label for="setting-secondary-color" style="font-weight:700;font-size:13px">Secondary Color</label>
-                  <div class="color-picker-input-row">
-                    <input type="color" id="setting-secondary-color" name="setting-secondary-color" value="${esc(sColor)}">
-                    <span class="color-hex-tag" id="setting-secondary-hex">${esc(sColor)}</span>
-                  </div>
-                  <div class="color-swatch-row">
-                    ${secondaryPresets.map(([hex, label]) => `<button type="button" class="color-swatch-btn" data-action="pick-brand-swatch" data-swatch-target="secondary" data-swatch-color="${hex}" style="background:${hex}" title="${esc(label)}"></button>`).join('')}
-                  </div>
+                <div class="color-picker-input-row">
+                  <input type="color" id="setting-${key}-color" name="setting-${key}-color" value="${esc(val)}">
+                  <input type="text" class="color-hex-input" id="setting-${key}-hex" data-hex-target="${key}" value="${esc(val.toUpperCase())}" maxlength="7" spellcheck="false" aria-label="${esc(label)} hex code">
                 </div>
-              </div>
-              <div style="margin-top:10px">
-                <button type="button" class="button small" data-action="reset-brand-colors">↺ Reset to Default Colors (Dark Blue &amp; Orange)</button>
+                <div class="color-swatch-row">
+                  ${swatches.map(([hex, title]) => `<button type="button" class="color-swatch-btn${hex === val ? ' active' : ''}" data-action="pick-brand-swatch" data-swatch-target="${key}" data-swatch-color="${hex}" style="background:${hex}" title="${esc(title)}"></button>`).join('')}
+                </div>
               </div>
             `;
-          })() : `<p class="field-hint">Only an Owner / Administrator can change the workspace Primary and Secondary brand colors.</p>`}
+            return `
+              <p class="panel-subtitle" style="margin:0 0 12px">Pick a ready-made theme palette or fine-tune Primary, Secondary, Page Background, and Sales Chart colors for your workspace.</p>
+
+              <div class="theme-presets-label">Ready-Made Theme Palettes (${THEME_COLOR_PRESETS.length})</div>
+              <div class="theme-preset-grid">
+                ${THEME_COLOR_PRESETS.map(p => {
+                  const isMatch = p.primary === pColor && p.secondary === sColor && p.canvas === cColor && p.chart === gColor;
+                  return `
+                    <button type="button" class="theme-preset-card${isMatch ? ' active' : ''}" data-action="apply-theme-preset" data-preset-id="${esc(p.id)}" data-primary="${p.primary}" data-secondary="${p.secondary}" data-canvas="${p.canvas}" data-chart="${p.chart}">
+                      <span class="theme-preset-dots" aria-hidden="true">
+                        <i style="background:${p.primary}"></i>
+                        <i style="background:${p.secondary}"></i>
+                        <i style="background:${p.canvas}"></i>
+                        <i style="background:${p.chart}"></i>
+                      </span>
+                      <span class="theme-preset-name">${esc(p.name)}</span>
+                    </button>
+                  `;
+                }).join('')}
+              </div>
+
+              <div class="theme-live-preview" id="theme-live-preview" style="--pv-primary:${esc(pColor)};--pv-secondary:${esc(sColor)};--pv-canvas:${esc(cColor)};--pv-chart:${esc(gColor)}">
+                <div class="pv-sidebar">
+                  <span class="pv-logo">t</span>
+                  <span class="pv-nav active"></span>
+                  <span class="pv-nav"></span>
+                  <span class="pv-nav"></span>
+                </div>
+                <div class="pv-main">
+                  <div class="pv-top">
+                    <span class="pv-title">Live Theme Preview</span>
+                    <span class="pv-cta">New sale</span>
+                  </div>
+                  <div class="pv-bars">
+                    <i style="height:42%"></i>
+                    <i style="height:68%"></i>
+                    <i style="height:54%"></i>
+                    <i style="height:92%"></i>
+                    <i style="height:75%"></i>
+                  </div>
+                </div>
+              </div>
+
+              <div class="brand-color-grid">
+                ${renderPickerCard('primary', 'Primary Color', 'Sidebar, headers & dark cards', pColor, primaryPresets)}
+                ${renderPickerCard('secondary', 'Secondary Accent', 'Buttons, active tabs & badges', sColor, secondaryPresets)}
+                ${renderPickerCard('canvas', 'Page Background', 'Light-mode workspace tint', cColor, canvasPresets)}
+                ${renderPickerCard('chart', 'Sales Chart Color', 'Graphs & analytics bars', gColor, chartPresets)}
+              </div>
+
+              <div class="theme-actions-row">
+                <button type="button" class="button small primary" data-action="save-brand-colors-now">✓ Apply &amp; Save Theme</button>
+                <button type="button" class="button small" data-action="reset-brand-colors">↺ Reset to Default</button>
+              </div>
+            `;
+          })() : `<p class="field-hint">Only an Owner / Administrator can change workspace theme colors.</p>`}
         </div>
 
         <div class="settings-section">
@@ -10058,9 +10179,17 @@ function saveCompanySettings(form) {
   if (isWorkspaceAdministrator()) {
     const primaryVal = form.querySelector('[name="setting-primary-color"]')?.value;
     const secondaryVal = form.querySelector('[name="setting-secondary-color"]')?.value;
+    const canvasVal = form.querySelector('[name="setting-canvas-color"]')?.value;
+    const chartVal = form.querySelector('[name="setting-chart-color"]')?.value;
     if (parseHex(primaryVal) && parseHex(secondaryVal)) {
-      state.themeColors = { primary: primaryVal, secondary: secondaryVal };
-      applyBrandColors(primaryVal, secondaryVal, true);
+      const nextColors = {
+        primary: normalizeHex(primaryVal, DEFAULT_BRAND_COLORS.primary),
+        secondary: normalizeHex(secondaryVal, DEFAULT_BRAND_COLORS.secondary),
+        canvas: normalizeHex(canvasVal, state.themeColors?.canvas || DEFAULT_BRAND_COLORS.canvas),
+        chart: normalizeHex(chartVal, state.themeColors?.chart || DEFAULT_BRAND_COLORS.chart)
+      };
+      state.themeColors = nextColors;
+      applyBrandColors(nextColors.primary, nextColors.secondary, true, nextColors);
     }
   }
   const notifEnabledEl = form.querySelector('[name="setting-notif-enabled"]');
@@ -12463,26 +12592,43 @@ function handleAction(button) {
     case 'pick-brand-swatch': {
       if (!isWorkspaceAdministrator()) break;
       const target = button.dataset.swatchTarget;
-      const color = button.dataset.swatchColor;
-      if (!parseHex(color)) break;
-      const inputId = target === 'secondary' ? 'setting-secondary-color' : 'setting-primary-color';
-      const hexId = target === 'secondary' ? 'setting-secondary-hex' : 'setting-primary-hex';
-      const inputEl = document.getElementById(inputId);
-      const hexEl = document.getElementById(hexId);
-      if (inputEl) inputEl.value = color;
-      if (hexEl) hexEl.textContent = color.toUpperCase();
-      const pVal = document.getElementById('setting-primary-color')?.value || state.themeColors?.primary || DEFAULT_BRAND_COLORS.primary;
-      const sVal = document.getElementById('setting-secondary-color')?.value || state.themeColors?.secondary || DEFAULT_BRAND_COLORS.secondary;
-      applyBrandColors(pVal, sVal, false);
+      const color = normalizeHex(button.dataset.swatchColor, '');
+      if (!parseHex(color) || !['primary', 'secondary', 'canvas', 'chart'].includes(target)) break;
+      const next = { ...readBrandColorInputs(), [target]: color };
+      syncBrandColorControlsUI(next);
+      button.closest('.color-swatch-row')?.querySelectorAll('.color-swatch-btn').forEach(b => b.classList.toggle('active', b === button));
+      applyBrandColors(next.primary, next.secondary, false, next);
+      break;
+    }
+    case 'apply-theme-preset': {
+      if (!isWorkspaceAdministrator()) break;
+      const preset = THEME_COLOR_PRESETS.find(p => p.id === button.dataset.presetId);
+      if (!preset) break;
+      syncBrandColorControlsUI(preset);
+      document.querySelectorAll('.color-swatch-btn').forEach(b => {
+        const t = b.dataset.swatchTarget;
+        b.classList.toggle('active', Boolean(t && preset[t] === b.dataset.swatchColor));
+      });
+      applyBrandColors(preset.primary, preset.secondary, false, preset);
+      toast(`Previewing "${preset.name}" — click Apply & Save Theme to keep`);
+      break;
+    }
+    case 'save-brand-colors-now': {
+      if (!isWorkspaceAdministrator()) { toast('Only an Administrator can save theme colors'); break; }
+      const next = readBrandColorInputs();
+      state.themeColors = next;
+      applyBrandColors(next.primary, next.secondary, true, next);
+      saveState();
+      toast('✓ Theme colors saved across your workspace');
       break;
     }
     case 'reset-brand-colors': {
       if (!isWorkspaceAdministrator()) { toast('Only an Administrator can reset brand colors'); break; }
       state.themeColors = { ...DEFAULT_BRAND_COLORS };
-      applyBrandColors(DEFAULT_BRAND_COLORS.primary, DEFAULT_BRAND_COLORS.secondary, true);
+      applyBrandColors(DEFAULT_BRAND_COLORS.primary, DEFAULT_BRAND_COLORS.secondary, true, DEFAULT_BRAND_COLORS);
       saveState();
       render();
-      toast('↺ Brand colors reset to default (Dark Blue & Orange)');
+      toast('↺ Theme colors reset to Tide Classic default');
       break;
     }
     case 'edit-user-permissions': { const user = state.users.find(item => item.id === id); openUserPermissionsForm(user); break; }
@@ -14128,14 +14274,20 @@ document.addEventListener('input', event => {
       }
     }, delay);
   }
-  if (event.target.id === 'setting-primary-color' || event.target.id === 'setting-secondary-color') {
-    const pVal = document.getElementById('setting-primary-color')?.value || DEFAULT_BRAND_COLORS.primary;
-    const sVal = document.getElementById('setting-secondary-color')?.value || DEFAULT_BRAND_COLORS.secondary;
-    const pHex = document.getElementById('setting-primary-hex');
-    const sHex = document.getElementById('setting-secondary-hex');
-    if (pHex) pHex.textContent = pVal.toUpperCase();
-    if (sHex) sHex.textContent = sVal.toUpperCase();
-    applyBrandColors(pVal, sVal, false);
+  if (['setting-primary-color', 'setting-secondary-color', 'setting-canvas-color', 'setting-chart-color'].includes(event.target.id)) {
+    const next = readBrandColorInputs();
+    syncBrandColorControlsUI(next);
+    applyBrandColors(next.primary, next.secondary, false, next);
+  }
+  if (event.target.classList?.contains('color-hex-input')) {
+    const target = event.target.dataset.hexTarget;
+    const raw = String(event.target.value || '').trim();
+    const withHash = raw.startsWith('#') ? raw : `#${raw}`;
+    if (parseHex(withHash) && ['primary', 'secondary', 'canvas', 'chart'].includes(target)) {
+      const next = { ...readBrandColorInputs(), [target]: withHash.toLowerCase() };
+      syncBrandColorControlsUI(next);
+      applyBrandColors(next.primary, next.secondary, false, next);
+    }
   }
   if (event.target.id === 'setting-sound-volume') {
     const lbl = document.getElementById('setting-sound-volume-label');
@@ -14644,7 +14796,7 @@ async function initApp() {
   try {
     const cachedColors = JSON.parse(safeStorageGet(BRAND_COLORS_KEY) || 'null');
     if (cachedColors?.primary && cachedColors?.secondary) {
-      applyBrandColors(cachedColors.primary, cachedColors.secondary, false);
+      applyBrandColors(cachedColors.primary, cachedColors.secondary, false, cachedColors);
     }
   } catch {}
 
