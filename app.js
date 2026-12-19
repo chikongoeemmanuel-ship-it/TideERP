@@ -5912,12 +5912,13 @@ function mobileSalesCards(rows) {
     const paymentStatus = orderPaymentStatus(order);
     const meta = resolveRecordCreatedMeta(order);
     const dueCls = dueAmount <= 0 ? 'is-clear' : (paymentStatus === 'Partially paid' ? 'is-partial' : 'is-due');
+    const canQuickPay = dueAmount > 0 && !(pos && draft) && state.orders.some(o => o.id === order.id) && canPerformAction('add-order-payment');
     const deliveryBadge = hasDiscrepancies
       ? `<button type="button" class="mob-sc-delivery ${unresolvedCount > 0 ? 'has-open' : 'is-resolved'}" data-action="manage-delivery-issues" data-id="${esc(order.id)}" title="Manage delivery mistakes">${unresolvedCount > 0 ? '⚠️' : '✓'} ${discrepancies.length} mistake${discrepancies.length > 1 ? 's' : ''}${unresolvedCount > 0 ? ` (${unresolvedCount} open)` : ''}</button>`
       : `<button type="button" class="mob-sc-delivery is-clean" data-action="manage-delivery-issues" data-id="${esc(order.id)}" title="No delivery mistakes reported">✓ Delivery OK</button>`;
 
     return `
-      <article class="mob-sales-card${hasDiscrepancies ? ' has-issue' : ''}" data-order-id="${esc(order.id)}">
+      <article class="mob-sales-card${hasDiscrepancies ? ' has-issue' : ''}" data-order-id="${esc(order.id)}" data-order-view-id="${esc(order.id)}">
         <div class="mob-sc-meta">
           <span class="mob-sc-date">📅 ${dateLabel(order.date)}${meta.timeText ? ` · ${esc(meta.timeText)}` : ''}</span>
           <div class="mob-sc-top-right">
@@ -5946,7 +5947,7 @@ function mobileSalesCards(rows) {
           </div>
           <span class="mob-sc-id">${esc(order.id)}</span>
         </div>
-        <div class="mob-sc-amounts">
+        <div class="mob-sc-amounts${canQuickPay ? ' is-payable' : ''}"${canQuickPay ? ` data-action="add-order-payment" data-id="${esc(order.id)}" role="button" tabindex="0" title="Tap to record payment (${money(dueAmount)} due)"` : ''}>
           <div class="mob-sc-amt-box">
             <small>Sales amount</small>
             <strong class="font-mono">${money(total)}</strong>
@@ -5956,7 +5957,7 @@ function mobileSalesCards(rows) {
             <strong class="font-mono is-paid-val">${money(paid)}</strong>
           </div>
           <div class="mob-sc-amt-box">
-            <small>Sales due</small>
+            <small>Sales due${canQuickPay ? ' ›' : ''}</small>
             <strong class="font-mono ${dueCls}">${money(dueAmount)}</strong>
           </div>
         </div>
@@ -5995,8 +5996,12 @@ function salesRows(rows) {
     }
 
     const meta = resolveRecordCreatedMeta(order);
+    const canQuickPay = dueAmount > 0 && !(pos && draft) && state.orders.some(o => o.id === order.id) && canPerformAction('add-order-payment');
+    const payCellAttrs = canQuickPay
+      ? ` class="sales-amt-cell is-payable" data-action="add-order-payment" data-id="${esc(order.id)}" title="Click to record payment (${money(dueAmount)} due)"`
+      : '';
     return `
-      <tr>
+      <tr class="sales-row-clickable" data-order-view-id="${esc(order.id)}">
         <td>
           <strong>${dateLabel(order.date)}</strong>
           ${meta.timeText ? `<small class="row-time">${esc(meta.timeText)}</small>` : ''}
@@ -6009,8 +6014,8 @@ function salesRows(rows) {
         </td>
         <td>${esc(order.customer)}</td>
         <td>${meta.createdBy ? `<span class="row-actor-pill">${esc(meta.createdBy)}</span>` : '<span class="muted">—</span>'}</td>
-        <td><strong>${money(order.total)}</strong></td>
-        <td>${dueDisplay}</td>
+        <td${payCellAttrs}><strong>${money(order.total)}</strong></td>
+        <td${payCellAttrs}>${dueDisplay}${canQuickPay ? '<small class="sales-pay-hint">Pay ›</small>' : ''}</td>
         <td><span class="status-pill ${methodPillClass(order)}">${esc(method)}</span></td>
         <td><span class="status-pill ${statusClass(order.status)}">${esc(order.status)}</span></td>
         <td><span class="status-pill ${orderPaymentClass(order)}">${paymentStatus}</span></td>
@@ -14151,7 +14156,18 @@ document.addEventListener('click', event => {
   }
   if (event.target.matches('.pos-qty-input, .cart-qty-input')) return;
   const action = event.target.closest('[data-action]');
-  if (action) handleAction(action);
+  if (action) {
+    handleAction(action);
+    return;
+  }
+  const orderViewTarget = event.target.closest('[data-order-view-id]');
+  if (orderViewTarget && !event.target.closest('details, button, a, input, select, .order-actions-menu')) {
+    if (window.getSelection && window.getSelection().toString().trim()) return;
+    const proxy = document.createElement('button');
+    proxy.dataset.action = 'view-order';
+    proxy.dataset.id = orderViewTarget.dataset.orderViewId;
+    handleAction(proxy);
+  }
 });
 
 document.addEventListener('change', event => {
