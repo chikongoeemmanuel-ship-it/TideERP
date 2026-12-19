@@ -3777,7 +3777,7 @@ function reconcileCustomerAccountPayments() {
 
 function orderPaymentStatus(order) {
   const paid = order.paid || 0;
-  if (order.status === 'Draft' && paid <= 0) return 'Not invoiced';
+  if (order.source === 'POS' && order.status === 'Draft' && paid <= 0) return 'Not invoiced';
   return order.total <= 0 || paid >= order.total ? 'Fully paid' : paid <= 0 ? 'Due' : 'Partially paid';
 }
 
@@ -5880,6 +5880,7 @@ function renderSales() {
               <th>Customer</th>
               <th>Added by</th>
               <th>Total</th>
+              <th>Amount paid</th>
               <th>Due amount</th>
               <th>Payment method</th>
               <th>Status</th>
@@ -5932,7 +5933,7 @@ function mobileSalesCards(rows) {
                 <button data-action="manage-delivery-issues" data-id="${esc(order.id)}">⚠️ Delivery mistakes ${hasDiscrepancies ? `(${discrepancies.length})` : ''}</button>
                 <button data-action="print-order-invoice" data-id="${esc(order.id)}" ${draft && pos ? 'disabled title="Complete the POS sale first"' : ''}>Print invoice</button>
                 <button data-action="print-thermal-receipt" data-id="${esc(order.id)}" ${draft && pos ? 'disabled title="Complete the POS sale first"' : ''}>🧾 Receipt (${esc(state.receiptWidth || '80mm')})</button>
-                <button data-action="add-order-payment" data-id="${esc(order.id)}" ${draft ? 'disabled title="Save the order first"' : ''}>Add payment</button>
+                <button data-action="add-order-payment" data-id="${esc(order.id)}" ${draft && pos ? 'disabled title="Complete the POS sale first"' : ''}>Add payment</button>
                 <button data-action="manage-order-returns" data-id="${esc(order.id)}" ${draft ? 'disabled title="Save the order first"' : ''}>Manage returns</button>
                 <span class="menu-divider"></span>
                 <button class="danger-action" data-action="delete-order" data-id="${esc(order.id)}">Delete ${pos ? 'sale' : 'order'}${isWorkspaceAdministrator() && order.status !== 'Draft' ? ' · admin override' : ''}</button>
@@ -5986,20 +5987,22 @@ function salesRows(rows) {
     const dueAmount = Math.max(0, total - paid);
     const paymentStatus = orderPaymentStatus(order);
 
-    let dueDisplay = '<span class="due-amount-cell is-paid">—</span>';
+    let dueDisplay = `<span class="due-amount-cell is-paid">${money(0)}</span>`;
     if (paymentStatus === 'Partially paid' && dueAmount > 0) {
-      dueDisplay = `<strong class="due-amount-cell is-partial" title="Total ${money(total)} · Paid ${money(paid)}">${money(dueAmount)}</strong>`;
-    } else if (paymentStatus === 'Due' && dueAmount > 0) {
-      dueDisplay = `<strong class="due-amount-cell is-due" title="Total ${money(total)} · Unpaid">${money(dueAmount)}</strong>`;
-    } else if (dueAmount > 0 && !draft) {
-      dueDisplay = `<strong class="due-amount-cell is-due">${money(dueAmount)}</strong>`;
+      dueDisplay = `<strong class="due-amount-cell is-partial" title="Remaining: ${money(dueAmount)} (Total ${money(total)} − Paid ${money(paid)})">${money(dueAmount)}</strong>`;
+    } else if (dueAmount > 0) {
+      dueDisplay = `<strong class="due-amount-cell is-due" title="Remaining: ${money(dueAmount)} (Total ${money(total)} − Paid ${money(paid)})">${money(dueAmount)}</strong>`;
     }
+
+    const paidDisplay = paid > 0
+      ? `<strong class="paid-amount-cell">${money(paid)}</strong>`
+      : `<span class="paid-amount-cell is-zero">${money(0)}</span>`;
 
     const meta = resolveRecordCreatedMeta(order);
     const canQuickPay = dueAmount > 0 && !(pos && draft) && state.orders.some(o => o.id === order.id) && canPerformAction('add-order-payment');
-    const payCellAttrs = canQuickPay
-      ? ` class="sales-amt-cell is-payable" data-action="add-order-payment" data-id="${esc(order.id)}" title="Click to record payment (${money(dueAmount)} due)"`
-      : '';
+    const paymentCellHtml = canQuickPay
+      ? `<td class="sales-pay-cell is-payable" data-action="add-order-payment" data-id="${esc(order.id)}" title="Click to add payment (${money(dueAmount)} remaining)"><span class="status-pill ${orderPaymentClass(order)} sales-pay-pill">${esc(paymentStatus)}</span><small class="sales-pay-hint">Add payment ›</small></td>`
+      : `<td><span class="status-pill ${orderPaymentClass(order)}">${esc(paymentStatus)}</span></td>`;
     return `
       <tr class="sales-row-clickable" data-order-view-id="${esc(order.id)}">
         <td>
@@ -6014,11 +6017,12 @@ function salesRows(rows) {
         </td>
         <td>${esc(order.customer)}</td>
         <td>${meta.createdBy ? `<span class="row-actor-pill">${esc(meta.createdBy)}</span>` : '<span class="muted">—</span>'}</td>
-        <td${payCellAttrs}><strong>${money(order.total)}</strong></td>
-        <td${payCellAttrs}>${dueDisplay}${canQuickPay ? '<small class="sales-pay-hint">Pay ›</small>' : ''}</td>
+        <td><strong>${money(order.total)}</strong></td>
+        <td>${paidDisplay}</td>
+        <td>${dueDisplay}</td>
         <td><span class="status-pill ${methodPillClass(order)}">${esc(method)}</span></td>
         <td><span class="status-pill ${statusClass(order.status)}">${esc(order.status)}</span></td>
-        <td><span class="status-pill ${orderPaymentClass(order)}">${paymentStatus}</span></td>
+        ${paymentCellHtml}
         <td>
           <details class="order-actions sales-order-actions">
             <summary aria-label="Actions for ${esc(order.id)}" title="Order actions">⋮</summary>
@@ -6029,7 +6033,7 @@ function salesRows(rows) {
               <button data-action="manage-delivery-issues" data-id="${esc(order.id)}">⚠️ Delivery mistakes ${hasDiscrepancies ? `(${discrepancies.length})` : ''}</button>
               <button data-action="print-order-invoice" data-id="${esc(order.id)}" ${draft && pos ? 'disabled title="Complete the POS sale first"' : ''}>Print invoice</button>
               <button data-action="print-thermal-receipt" data-id="${esc(order.id)}" ${draft && pos ? 'disabled title="Complete the POS sale first"' : ''}>🧾 Receipt (${esc(state.receiptWidth || '80mm')})</button>
-              <button data-action="add-order-payment" data-id="${esc(order.id)}" ${draft ? 'disabled title="Save the order first"' : ''}>Add payment</button>
+              <button data-action="add-order-payment" data-id="${esc(order.id)}" ${draft && pos ? 'disabled title="Complete the POS sale first"' : ''}>Add payment</button>
               <button data-action="manage-order-returns" data-id="${esc(order.id)}" ${draft ? 'disabled title="Save the order first"' : ''}>Manage returns</button>
               <span class="menu-divider"></span>
               <button class="danger-action" data-action="delete-order" data-id="${esc(order.id)}">Delete ${pos ? 'sale' : 'order'}${isWorkspaceAdministrator() && order.status !== 'Draft' ? ' · admin override' : ''}</button>
@@ -6038,7 +6042,7 @@ function salesRows(rows) {
         </td>
       </tr>
     `;
-  }).join('') || emptyRow(10, 'No matching sales or orders');
+  }).join('') || emptyRow(11, 'No matching sales or orders');
 }
 
 function emptyRow(cols, msg) {

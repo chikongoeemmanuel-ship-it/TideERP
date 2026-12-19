@@ -15813,22 +15813,42 @@ tr.row-revoked td strong {
   background: rgba(255, 255, 255, 0.04);
 }
 
-.sales-amt-cell.is-payable {
+.paid-amount-cell {
+  color: #059669;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.paid-amount-cell.is-zero {
+  color: var(--muted, #64748b);
+  font-weight: 500;
+}
+
+:root[data-theme="dark"] .paid-amount-cell:not(.is-zero) {
+  color: #34d399;
+}
+
+.sales-pay-cell.is-payable {
   cursor: pointer;
   position: relative;
 }
 
-.sales-amt-cell.is-payable:hover {
+.sales-pay-cell.is-payable:hover {
   background: rgba(255, 106, 0, 0.11) !important;
+}
+
+.sales-pay-cell.is-payable:hover .sales-pay-pill {
+  box-shadow: 0 0 0 1.5px var(--brand-secondary, #ff6a00);
 }
 
 .sales-pay-hint {
   display: block;
-  margin-top: 2px;
+  margin-top: 3px;
   font-size: 9.5px;
   font-weight: 800;
   color: var(--brand-secondary, #ff6a00);
   letter-spacing: 0.02em;
+  white-space: nowrap;
 }
 
 @media (max-width: 760px) {
