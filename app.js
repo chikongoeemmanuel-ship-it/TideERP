@@ -5858,7 +5858,7 @@ function renderSales() {
       <div class="summary-mini ${deliveryMistakesCount > 0 ? 'summary-warning' : ''}"><small>Delivery mistakes</small><strong>${deliveryMistakesCount} order${deliveryMistakesCount === 1 ? '' : 's'}</strong></div>
     </section>
 
-    <section class="table-panel">
+    <section class="table-panel sales-table-panel">
       <div class="toolbar">
         <div class="toolbar-left">
           <label class="search-box"><input id="table-search" placeholder="Search order ID, customer, status, payment method…" value="${esc(tableQuery)}"></label>
@@ -5868,7 +5868,10 @@ function renderSales() {
           <button class="button small" data-action="export-sales">↓ Export CSV</button>
         </div>
       </div>
-      <div class="table-scroll">
+      <div class="mob-sales-cards" id="mobile-sales-cards" aria-label="Sales orders list">
+        ${mobileSalesCards(rows)}
+      </div>
+      <div class="table-scroll sales-table-scroll">
         <table class="data-table">
           <thead>
             <tr>
@@ -5889,6 +5892,69 @@ function renderSales() {
       </div>
     </section>
   `;
+}
+
+function mobileSalesCards(rows) {
+  if (!rows.length) {
+    return `<div class="mob-sales-empty">No matching sales or orders.</div>`;
+  }
+  return rows.map(order => {
+    const pos = order.source === 'POS';
+    const draft = order.status === 'Draft';
+    const discrepancies = order.discrepancies || [];
+    const hasDiscrepancies = discrepancies.length > 0;
+    const unresolvedCount = discrepancies.filter(d => d.status !== 'Resolved').length;
+    const attCount = Array.isArray(order.attachments) ? order.attachments.length : 0;
+    const method = orderPaymentMethodLabel(order);
+    const total = Number(order.total || 0);
+    const paid = Number(order.paid || 0);
+    const dueAmount = Math.max(0, total - paid);
+    const paymentStatus = orderPaymentStatus(order);
+    const meta = resolveRecordCreatedMeta(order);
+    const showDue = (paymentStatus === 'Partially paid' || paymentStatus === 'Due' || !draft) && dueAmount > 0;
+    const dueCls = paymentStatus === 'Partially paid' ? 'is-partial' : 'is-due';
+
+    return `
+      <article class="mob-sales-card${hasDiscrepancies ? ' has-issue' : ''}" data-order-id="${esc(order.id)}">
+        <div class="mob-sc-top">
+          <div class="mob-sc-customer-wrap">
+            <strong class="mob-sc-customer">${esc(order.customer || 'Walk-in customer')}</strong>
+            <span class="mob-sc-src">${pos ? 'POS' : 'Order'}</span>
+          </div>
+          <div class="mob-sc-right">
+            <strong class="mob-sc-total font-mono">${money(total)}</strong>
+            <details class="order-actions sales-order-actions">
+              <summary aria-label="Actions for ${esc(order.id)}" title="Order actions">⋮</summary>
+              <div class="order-actions-menu">
+                ${draft && pos ? `<button data-action="resume-pos" data-id="${esc(order.id)}">Resume POS sale</button>` : ''}
+                <button data-action="edit-order" data-id="${esc(order.id)}">Edit ${pos ? 'sale' : 'order'}</button>
+                <button data-action="view-order" data-id="${esc(order.id)}">View ${pos ? 'sale' : 'order'}</button>
+                <button data-action="manage-delivery-issues" data-id="${esc(order.id)}">⚠️ Delivery mistakes ${hasDiscrepancies ? `(${discrepancies.length})` : ''}</button>
+                <button data-action="print-order-invoice" data-id="${esc(order.id)}" ${draft && pos ? 'disabled title="Complete the POS sale first"' : ''}>Print invoice</button>
+                <button data-action="print-thermal-receipt" data-id="${esc(order.id)}" ${draft && pos ? 'disabled title="Complete the POS sale first"' : ''}>🧾 Receipt (${esc(state.receiptWidth || '80mm')})</button>
+                <button data-action="add-order-payment" data-id="${esc(order.id)}" ${draft ? 'disabled title="Save the order first"' : ''}>Add payment</button>
+                <button data-action="manage-order-returns" data-id="${esc(order.id)}" ${draft ? 'disabled title="Save the order first"' : ''}>Manage returns</button>
+                <span class="menu-divider"></span>
+                <button class="danger-action" data-action="delete-order" data-id="${esc(order.id)}">Delete ${pos ? 'sale' : 'order'}${isWorkspaceAdministrator() && order.status !== 'Draft' ? ' · admin override' : ''}</button>
+              </div>
+            </details>
+          </div>
+        </div>
+        <div class="mob-sc-meta">
+          <span class="mob-sc-id-date"><span class="mob-sc-id">${esc(order.id)}</span> · ${dateLabel(order.date)}${meta.timeText ? ` ${esc(meta.timeText)}` : ''}</span>
+          ${meta.createdBy ? `<span class="row-actor-pill mob-sc-actor">${esc(meta.createdBy)}</span>` : ''}
+        </div>
+        <div class="mob-sc-pills">
+          <span class="status-pill ${statusClass(order.status)}">${esc(order.status)}</span>
+          <span class="status-pill ${orderPaymentClass(order)}">${esc(paymentStatus)}</span>
+          <span class="status-pill ${methodPillClass(order)}">${esc(method)}</span>
+          ${showDue ? `<span class="mob-sc-due ${dueCls}">Due ${money(dueAmount)}</span>` : ''}
+          ${attCount > 0 ? `<span class="status-pill status-attachment">📎 ${attCount}</span>` : ''}
+          ${hasDiscrepancies ? `<span class="status-pill status-issue">${unresolvedCount > 0 ? '⚠️' : '✓'} ${discrepancies.length} issue${discrepancies.length > 1 ? 's' : ''}</span>` : ''}
+        </div>
+      </article>
+    `;
+  }).join('');
 }
 
 function salesRows(rows) {
