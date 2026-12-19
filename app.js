@@ -408,6 +408,7 @@ function canPerformAction(action, element = null) {
     case 'lock-screen': case 'my-account': case 'new-notice': case 'test-notification-sound':
     case 'mark-all-notices-read': case 'mark-notice-read': case 'enable-desktop-notifications': case 'open-launch-notices':
     case 'jump-to-expiry': case 'filter-expiry-tab': case 'set-report-tab': case 'set-dashboard-range':
+    case 'set-chart-granularity': case 'set-chart-series': case 'set-chart-period':
     case 'jump-to-pricelist': case 'toggle-mobile-menu': case 'jump-to-pos-cart':
     case 'set-home-debts-filter':
     case 'apply-date-range': case 'clear-date-range': case 'clear-sales-filters':
@@ -4518,135 +4519,327 @@ function dashboardOutflows(range = dashboardRange) {
 
 function compactAxisAmount(val) {
   const n = Number(val) || 0;
-  if (n >= 1000000) return `${(n / 1000000).toFixed(n >= 10000000 ? 0 : 1)}M`;
-  if (n >= 1000) return `${Math.round(n / 1000)}k`;
+  if (n >= 1000000) {
+    const m = n / 1000000;
+    return `${m >= 100 || Number.isInteger(m) ? Math.round(m) : Number(m.toFixed(1))}M`;
+  }
+  if (n >= 1000) {
+    const k = n / 1000;
+    return `${k >= 100 || Number.isInteger(k) ? Math.round(k) : Number(k.toFixed(1))}k`;
+  }
   return String(Math.round(n));
 }
 
-function barChart(range = dashboardRange) {
-  const salesRows = dashboardSales(range);
-  const outflowRows = dashboardOutflows(range);
-  const totalSales = salesRows.reduce((sum, s) => sum + (Number(s.total) || 0), 0);
-  const totalOutflow = outflowRows.reduce((sum, o) => sum + (Number(o.amount) || 0), 0);
+function niceChartCeiling(maxVal) {
+  if (!maxVal || maxVal <= 0) return 10000;
+  const rawStep = maxVal / 4;
+  const mag = Math.pow(10, Math.floor(Math.log10(rawStep)));
+  const norm = rawStep / mag;
+  const niceNorm = norm <= 1 ? 1 : norm <= 1.25 ? 1.25 : norm <= 1.5 ? 1.5 : norm <= 2 ? 2 : norm <= 2.5 ? 2.5 : norm <= 5 ? 5 : 10;
+  return niceNorm * mag * 4;
+}
+
+function getDashChartConfig() {
+  const rawGran = localStorage.getItem('tide-erp-chart-granularity') || 'daily';
+  const granularity = ['daily', 'monthly', 'yearly'].includes(rawGran) ? rawGran : 'daily';
+  const rawSeries = localStorage.getItem('tide-erp-chart-series') || 'sales';
+  const showOutflow = rawSeries === 'both';
+  const todayStr = today();
+  const currentYear = todayStr.slice(0, 4);
+  const dailyPeriod = localStorage.getItem('tide-erp-chart-period-daily') || 'last-30';
+  const monthlyPeriod = localStorage.getItem('tide-erp-chart-period-monthly') || currentYear;
+  return { granularity, showOutflow, dailyPeriod, monthlyPeriod, todayStr, currentYear };
+}
+
+function barChart() {
+  const cfg = getDashChartConfig();
+  const { granularity, showOutflow, todayStr, currentYear } = cfg;
+  const allSales = allFinalizedSales();
+  const allOutflows = dashboardOutflows('All time');
+
+  const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const monthLabelFull = (ym) => {
+    const [y, m] = String(ym || '').split('-').map(Number);
+    return (y && m >= 1 && m <= 12) ? `${monthNames[m - 1]} ${y}` : ym;
+  };
+
+  // Collect available months and years across recorded data + today
+  const monthSet = new Set([todayStr.slice(0, 7)]);
+  const yearSet = new Set([currentYear]);
+  for (const s of allSales) {
+    const d = String(s.date || '').slice(0, 10);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(d)) { monthSet.add(d.slice(0, 7)); yearSet.add(d.slice(0, 4)); }
+  }
+  for (const o of allOutflows) {
+    const d = String(o.date || '').slice(0, 10);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(d)) { monthSet.add(d.slice(0, 7)); yearSet.add(d.slice(0, 4)); }
+  }
+  const availableMonths = [...monthSet].sort((a, b) => b.localeCompare(a));
+  const availableYears = [...yearSet].sort((a, b) => b.localeCompare(a));
 
   let buckets = [];
-  if (range === 'All time') {
-    // Group by YYYY-MM (up to last 12 active months)
-    const monthMap = new Map();
-    const ensureMonth = (ym) => {
-      if (!monthMap.has(ym)) {
-        const d = new Date(`${ym}-15T12:00:00Z`);
-        const lbl = Number.isNaN(d.getTime())
-          ? ym
-          : new Intl.DateTimeFormat('en-TZ', { month: 'short', year: '2-digit', timeZone: 'Africa/Dar_es_Salaam' }).format(d);
-        monthMap.set(ym, { key: ym, label: lbl, fullLabel: lbl, sales: 0, count: 0, outflow: 0 });
-      }
-      return monthMap.get(ym);
-    };
-    salesRows.forEach(s => {
+  let xAxisCaption = '';
+  let unitSingular = 'Day';
+  let periodSelectHtml = '';
+
+  if (granularity === 'daily') {
+    unitSingular = 'Day';
+    const validDaily = ['last-7', 'last-14', 'last-30', ...availableMonths];
+    const activePeriod = validDaily.includes(cfg.dailyPeriod) ? cfg.dailyPeriod : 'last-30';
+    periodSelectHtml = `
+      <select id="dash-chart-period" class="dash-chart-select" aria-label="Select daily range">
+        <option value="last-7" ${activePeriod === 'last-7' ? 'selected' : ''}>Last 7 days</option>
+        <option value="last-14" ${activePeriod === 'last-14' ? 'selected' : ''}>Last 14 days</option>
+        <option value="last-30" ${activePeriod === 'last-30' ? 'selected' : ''}>Last 30 days</option>
+        ${availableMonths.map(ym => `<option value="${esc(ym)}" ${activePeriod === ym ? 'selected' : ''}>${esc(monthLabelFull(ym))}</option>`).join('')}
+      </select>
+    `;
+
+    const daySalesMap = new Map();
+    const dayOutMap = new Map();
+    for (const s of allSales) {
+      const k = String(s.date || '').slice(0, 10);
+      if (!k) continue;
+      const cur = daySalesMap.get(k) || { sales: 0, count: 0 };
+      cur.sales += Number(s.total) || 0;
+      cur.count += 1;
+      daySalesMap.set(k, cur);
+    }
+    for (const o of allOutflows) {
+      const k = String(o.date || '').slice(0, 10);
+      if (!k) continue;
+      dayOutMap.set(k, (dayOutMap.get(k) || 0) + (Number(o.amount) || 0));
+    }
+
+    if (/^\d{4}-\d{2}$/.test(activePeriod)) {
+      const [yr, mo] = activePeriod.split('-').map(Number);
+      const daysInMonth = new Date(Date.UTC(yr, mo, 0)).getUTCDate();
+      xAxisCaption = `Days · ${monthLabelFull(activePeriod)}`;
+      buckets = Array.from({ length: daysInMonth }, (_, i) => {
+        const dayNum = i + 1;
+        const key = `${activePeriod}-${String(dayNum).padStart(2, '0')}`;
+        const ds = daySalesMap.get(key) || { sales: 0, count: 0 };
+        return {
+          key,
+          label: String(dayNum),
+          fullLabel: `${dayNum} ${monthNames[mo - 1]} ${yr}`,
+          sales: ds.sales,
+          count: ds.count,
+          outflow: dayOutMap.get(key) || 0
+        };
+      });
+    } else {
+      const count = activePeriod === 'last-7' ? 7 : activePeriod === 'last-14' ? 14 : 30;
+      xAxisCaption = `Days · Last ${count} days`;
+      const endDate = new Date(todayStr + 'T12:00:00Z');
+      buckets = Array.from({ length: count }, (_, i) => {
+        const d = new Date(endDate);
+        d.setUTCDate(d.getUTCDate() - (count - 1 - i));
+        const key = d.toISOString().slice(0, 10);
+        const ds = daySalesMap.get(key) || { sales: 0, count: 0 };
+        const dayNum = Number(key.slice(8));
+        const moIdx = Number(key.slice(5, 7)) - 1;
+        const yr = key.slice(0, 4);
+        const shortLabel = count <= 7
+          ? `${new Intl.DateTimeFormat('en-TZ', { weekday: 'short', timeZone: 'Africa/Dar_es_Salaam' }).format(d)} ${dayNum}`
+          : count <= 14
+            ? `${dayNum} ${monthNames[moIdx] || ''}`
+            : `${dayNum} ${monthNames[moIdx] || ''}`;
+        return {
+          key,
+          label: shortLabel,
+          fullLabel: `${dayNum} ${monthNames[moIdx] || ''} ${yr}`,
+          sales: ds.sales,
+          count: ds.count,
+          outflow: dayOutMap.get(key) || 0
+        };
+      });
+    }
+  } else if (granularity === 'monthly') {
+    unitSingular = 'Month';
+    const validMonthly = ['last-12', ...availableYears];
+    const activePeriod = validMonthly.includes(cfg.monthlyPeriod) ? cfg.monthlyPeriod : currentYear;
+    periodSelectHtml = `
+      <select id="dash-chart-period" class="dash-chart-select" aria-label="Select year for monthly view">
+        ${availableYears.map(y => `<option value="${esc(y)}" ${activePeriod === y ? 'selected' : ''}>Year ${esc(y)} (Jan–Dec)</option>`).join('')}
+        <option value="last-12" ${activePeriod === 'last-12' ? 'selected' : ''}>Last 12 months</option>
+      </select>
+    `;
+
+    const monthSalesMap = new Map();
+    const monthOutMap = new Map();
+    for (const s of allSales) {
       const ym = String(s.date || '').slice(0, 7);
-      if (!/^\d{4}-\d{2}$/.test(ym)) return;
-      const b = ensureMonth(ym);
-      b.sales += Number(s.total) || 0;
-      b.count += 1;
-    });
-    outflowRows.forEach(o => {
+      if (!/^\d{4}-\d{2}$/.test(ym)) continue;
+      const cur = monthSalesMap.get(ym) || { sales: 0, count: 0 };
+      cur.sales += Number(s.total) || 0;
+      cur.count += 1;
+      monthSalesMap.set(ym, cur);
+    }
+    for (const o of allOutflows) {
       const ym = String(o.date || '').slice(0, 7);
-      if (!/^\d{4}-\d{2}$/.test(ym)) return;
-      const b = ensureMonth(ym);
-      b.outflow += Number(o.amount) || 0;
-    });
-    buckets = [...monthMap.values()].sort((a, b) => a.key.localeCompare(b.key)).slice(-12);
+      if (!/^\d{4}-\d{2}$/.test(ym)) continue;
+      monthOutMap.set(ym, (monthOutMap.get(ym) || 0) + (Number(o.amount) || 0));
+    }
+
+    if (activePeriod === 'last-12') {
+      xAxisCaption = 'Months · Last 12 months';
+      const curY = Number(todayStr.slice(0, 4));
+      const curM = Number(todayStr.slice(5, 7)) - 1;
+      buckets = Array.from({ length: 12 }, (_, i) => {
+        const dt = new Date(Date.UTC(curY, curM - (11 - i), 1));
+        const y = dt.getUTCFullYear();
+        const m = dt.getUTCMonth();
+        const key = `${y}-${String(m + 1).padStart(2, '0')}`;
+        const ms = monthSalesMap.get(key) || { sales: 0, count: 0 };
+        return {
+          key,
+          label: `${monthNames[m]} '${String(y).slice(2)}`,
+          fullLabel: `${monthNames[m]} ${y}`,
+          sales: ms.sales,
+          count: ms.count,
+          outflow: monthOutMap.get(key) || 0
+        };
+      });
+    } else {
+      xAxisCaption = `Months · ${activePeriod}`;
+      buckets = monthNames.map((mName, idx) => {
+        const key = `${activePeriod}-${String(idx + 1).padStart(2, '0')}`;
+        const ms = monthSalesMap.get(key) || { sales: 0, count: 0 };
+        return {
+          key,
+          label: mName,
+          fullLabel: `${mName} ${activePeriod}`,
+          sales: ms.sales,
+          count: ms.count,
+          outflow: monthOutMap.get(key) || 0
+        };
+      });
+    }
   } else {
-    const count = range === 'Today' ? 1 : range === 'This week' ? 7 : 30;
-    const endDate = new Date(today() + 'T12:00:00Z');
-    buckets = Array.from({ length: count }, (_, i) => {
-      const d = new Date(endDate);
-      d.setUTCDate(d.getUTCDate() - (count - 1 - i));
-      const key = d.toISOString().slice(0, 10);
-      const daySales = salesRows.filter(s => String(s.date || '').slice(0, 10) === key);
-      const dayOutflows = outflowRows.filter(o => o.date === key);
-      const fullLabel = new Intl.DateTimeFormat('en-TZ', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Africa/Dar_es_Salaam' }).format(d);
-      const shortLabel = count === 1
-        ? 'Today'
-        : count <= 7
-          ? new Intl.DateTimeFormat('en-TZ', { weekday: 'short', day: 'numeric', timeZone: 'Africa/Dar_es_Salaam' }).format(d)
-          : String(Number(key.slice(8)));
+    unitSingular = 'Year';
+    xAxisCaption = 'Years';
+    periodSelectHtml = `<span class="dash-chart-period-pill">All years</span>`;
+    const yearSalesMap = new Map();
+    const yearOutMap = new Map();
+    for (const s of allSales) {
+      const yr = String(s.date || '').slice(0, 4);
+      if (!/^\d{4}$/.test(yr)) continue;
+      const cur = yearSalesMap.get(yr) || { sales: 0, count: 0 };
+      cur.sales += Number(s.total) || 0;
+      cur.count += 1;
+      yearSalesMap.set(yr, cur);
+    }
+    for (const o of allOutflows) {
+      const yr = String(o.date || '').slice(0, 4);
+      if (!/^\d{4}$/.test(yr)) continue;
+      yearOutMap.set(yr, (yearOutMap.get(yr) || 0) + (Number(o.amount) || 0));
+    }
+    const maxY = Number(currentYear) || new Date().getFullYear();
+    const minDataY = Math.min(...availableYears.map(Number).filter(Number.isFinite));
+    const startY = Math.min(minDataY, maxY - 4);
+    const years = [];
+    for (let y = startY; y <= maxY; y++) years.push(String(y));
+    buckets = years.map(yr => {
+      const ys = yearSalesMap.get(yr) || { sales: 0, count: 0 };
       return {
-        key,
-        label: shortLabel,
-        fullLabel,
-        sales: daySales.reduce((sum, s) => sum + (Number(s.total) || 0), 0),
-        count: daySales.length,
-        outflow: dayOutflows.reduce((sum, o) => sum + (Number(o.amount) || 0), 0)
+        key: yr,
+        label: yr,
+        fullLabel: `Year ${yr}`,
+        sales: ys.sales,
+        count: ys.count,
+        outflow: yearOutMap.get(yr) || 0
       };
     });
   }
 
-  const allTimeCount = allFinalizedSales().length;
-  if (totalSales === 0 && totalOutflow === 0) {
-    return `
-      <div class="dash-chart-empty">
-        <div class="dash-chart-empty-ico">📊</div>
-        <strong>No recorded sales or expenses for ${esc(range.toLowerCase())}</strong>
-        <p>${allTimeCount > 0 ? `You have ${allTimeCount} recorded sale${allTimeCount === 1 ? '' : 's'} across earlier dates.` : 'Complete a POS sale or create a sales order to see live daily performance here.'}</p>
-        <div class="dash-chart-empty-actions">
-          ${allTimeCount > 0 && range !== 'All time' ? `<button type="button" class="button small primary" data-action="set-dashboard-range" data-range="All time">View All time (${allTimeCount} sales)</button>` : ''}
-          ${canPerformAction('new-order') ? `<button type="button" class="button small" data-action="new-order">＋ New sale</button>` : ''}
-        </div>
+  const totalSales = buckets.reduce((sum, b) => sum + b.sales, 0);
+  const totalOrders = buckets.reduce((sum, b) => sum + b.count, 0);
+  const totalOutflow = buckets.reduce((sum, b) => sum + b.outflow, 0);
+  const peakBucket = buckets.reduce((best, b) => (b.sales > best.sales ? b : best), buckets[0] || { sales: 0, fullLabel: '—' });
+  const activeCount = buckets.filter(b => b.sales > 0).length;
+  const avgActive = activeCount ? Math.round(totalSales / activeCount) : 0;
+
+  const controlsHtml = `
+    <div class="dash-chart-controls">
+      <div class="dash-gran-group" role="group" aria-label="Group sales chart by">
+        <button type="button" class="dash-gran-btn${granularity === 'daily' ? ' active' : ''}" data-action="set-chart-granularity" data-granularity="daily">Daily</button>
+        <button type="button" class="dash-gran-btn${granularity === 'monthly' ? ' active' : ''}" data-action="set-chart-granularity" data-granularity="monthly">Monthly</button>
+        <button type="button" class="dash-gran-btn${granularity === 'yearly' ? ' active' : ''}" data-action="set-chart-granularity" data-granularity="yearly">Yearly</button>
       </div>
-    `;
-  }
+      <div class="dash-chart-controls-right">
+        ${periodSelectHtml}
+        <button type="button" class="dash-series-toggle${showOutflow ? ' active' : ''}" data-action="set-chart-series" data-series="${showOutflow ? 'sales' : 'both'}" title="Compare Purchases &amp; Expenses alongside Sales">
+          ${showOutflow ? '✓ Outflow' : '＋ Outflow'}
+        </button>
+      </div>
+    </div>
+  `;
 
-  const maxVal = Math.max(1, ...buckets.map(b => Math.max(b.sales, b.outflow)));
-  const stepUnit = maxVal >= 5000000 ? 1000000 : maxVal >= 500000 ? 100000 : maxVal >= 50000 ? 25000 : maxVal >= 10000 ? 5000 : 1000;
-  const ceiling = Math.max(stepUnit, Math.ceil(maxVal / stepUnit) * stepUnit);
-  const peakBucket = buckets.reduce((best, b) => (b.sales > best.sales ? b : best), buckets[0]);
-  const activeDays = buckets.filter(b => b.sales > 0).length;
-  const avgActive = activeDays ? Math.round(totalSales / activeDays) : 0;
-
+  const maxVal = Math.max(0, ...buckets.map(b => showOutflow ? Math.max(b.sales, b.outflow) : b.sales));
+  const ceiling = niceChartCeiling(maxVal);
   const isDense = buckets.length > 14;
+  const showBarValues = !showOutflow && buckets.length <= 12;
+
   const colsHtml = buckets.map((b, idx) => {
     const sPct = b.sales > 0 ? Math.max(3, Math.round((b.sales / ceiling) * 1000) / 10) : 0;
-    const oPct = b.outflow > 0 ? Math.max(3, Math.round((b.outflow / ceiling) * 1000) / 10) : 0;
-    const showLabel = !isDense || idx === 0 || idx === buckets.length - 1 || idx % 5 === 0 || b === peakBucket;
+    const oPct = showOutflow && b.outflow > 0 ? Math.max(3, Math.round((b.outflow / ceiling) * 1000) / 10) : 0;
+    const showLabel = !isDense || idx === 0 || idx === buckets.length - 1 || idx % 5 === 0 || (b === peakBucket && b.sales > 0);
     const net = b.sales - b.outflow;
+    const isPeak = b === peakBucket && b.sales > 0;
     return `
-      <div class="dash-col ${b.sales === 0 && b.outflow === 0 ? 'is-zero' : ''}" tabindex="0" role="group" aria-label="${esc(b.fullLabel)}: Sales ${money(b.sales)}, Outflows ${money(b.outflow)}">
+      <div class="dash-col ${b.sales === 0 && (!showOutflow || b.outflow === 0) ? 'is-zero' : ''}${isPeak ? ' is-peak' : ''}" tabindex="0" role="group" aria-label="${esc(b.fullLabel)}: Sales ${money(b.sales)}${showOutflow ? `, Outflows ${money(b.outflow)}` : ''}">
         <div class="dash-col-tooltip">
           <strong>${esc(b.fullLabel)}</strong>
           <div><span class="dot-sales"></span>Sales: <b>${money(b.sales)}</b> <small>(${b.count})</small></div>
-          <div><span class="dot-outflow"></span>Outflow: <b>${money(b.outflow)}</b></div>
-          <div class="tip-net ${net >= 0 ? 'is-pos' : 'is-neg'}">Net: ${net < 0 ? '− ' : '+ '}${money(Math.abs(net))}</div>
+          ${showOutflow ? `<div><span class="dot-outflow"></span>Outflow: <b>${money(b.outflow)}</b></div><div class="tip-net ${net >= 0 ? 'is-pos' : 'is-neg'}">Net: ${net < 0 ? '− ' : '+ '}${money(Math.abs(net))}</div>` : ''}
         </div>
         <div class="dash-col-bars">
-          <span class="dash-bar bar-sales" style="height:${sPct}%"></span>
-          <span class="dash-bar bar-outflow" style="height:${oPct}%"></span>
+          <div class="dash-bar-wrap">
+            ${showBarValues && b.sales > 0 ? `<span class="dash-bar-val">${compactAxisAmount(b.sales)}</span>` : ''}
+            <span class="dash-bar bar-sales" style="height:${sPct}%"></span>
+          </div>
+          ${showOutflow ? `<div class="dash-bar-wrap"><span class="dash-bar bar-outflow" style="height:${oPct}%"></span></div>` : ''}
         </div>
         <span class="dash-col-lbl">${showLabel ? esc(b.label) : ''}</span>
       </div>
     `;
   }).join('');
 
-  return `
-    <div class="dash-chart-kpis">
-      <div><small>Period Sales</small><strong>${money(totalSales)}</strong><span>${salesRows.length} order${salesRows.length === 1 ? '' : 's'}</span></div>
-      <div><small>Purchases &amp; Expenses</small><strong>${money(totalOutflow)}</strong><span>${outflowRows.length} outflow${outflowRows.length === 1 ? '' : 's'}</span></div>
-      <div><small>Peak ${range === 'All time' ? 'Month' : 'Day'}</small><strong>${money(peakBucket.sales)}</strong><span>${esc(peakBucket.fullLabel)}</span></div>
-      <div><small>Avg / Active ${range === 'All time' ? 'Month' : 'Day'}</small><strong>${money(avgActive)}</strong><span>${activeDays} active</span></div>
+  const latestSaleMonth = allSales.map(s => String(s.date || '').slice(0, 7)).filter(ym => /^\d{4}-\d{2}$/.test(ym)).sort().pop() || '';
+  const noDataHint = (totalSales === 0 && (!showOutflow || totalOutflow === 0)) ? `
+    <div class="dash-chart-hint">
+      <span>No recorded ${showOutflow ? 'sales or outflows' : 'sales'} in this ${granularity === 'daily' ? 'day range' : granularity === 'monthly' ? 'year' : 'period'}.</span>
+      ${allSales.length > 0 && granularity === 'daily' && latestSaleMonth ? `<button type="button" class="text-link" data-action="set-chart-period" data-granularity="daily" data-period="${esc(latestSaleMonth)}">Jump to ${esc(monthLabelFull(latestSaleMonth))}</button>` : ''}
+      ${allSales.length > 0 && granularity !== 'monthly' ? `<button type="button" class="text-link" data-action="set-chart-granularity" data-granularity="monthly">View Monthly</button>` : ''}
+      ${allSales.length > 0 && granularity !== 'yearly' ? `<button type="button" class="text-link" data-action="set-chart-granularity" data-granularity="yearly">View Yearly</button>` : ''}
     </div>
-    <div class="dash-chart-shell">
+  ` : '';
+
+  return `
+    ${controlsHtml}
+    <div class="dash-chart-kpis">
+      <div><small>Total Sales</small><strong>${money(totalSales)}</strong><span>${totalOrders} order${totalOrders === 1 ? '' : 's'}</span></div>
+      <div><small>Purchases &amp; Expenses</small><strong>${money(totalOutflow)}</strong><span>${showOutflow ? 'Shown on chart' : 'Tap ＋ Outflow to compare'}</span></div>
+      <div><small>Peak ${unitSingular}</small><strong>${money(peakBucket.sales || 0)}</strong><span>${peakBucket.sales > 0 ? esc(peakBucket.fullLabel) : '—'}</span></div>
+      <div><small>Avg / Active ${unitSingular}</small><strong>${money(avgActive)}</strong><span>${activeCount} active ${unitSingular.toLowerCase()}${activeCount === 1 ? '' : 's'}</span></div>
+    </div>
+    ${noDataHint}
+    <div class="dash-chart-shell" data-granularity="${esc(granularity)}" data-series="${showOutflow ? 'both' : 'sales'}">
+      <div class="dash-chart-ytitle" aria-hidden="true">Amount (TSh)</div>
       <div class="dash-chart-yaxis" aria-hidden="true">
         <span>${compactAxisAmount(ceiling)}</span>
-        <span>${compactAxisAmount(ceiling * 0.67)}</span>
-        <span>${compactAxisAmount(ceiling * 0.33)}</span>
+        <span>${compactAxisAmount(ceiling * 0.75)}</span>
+        <span>${compactAxisAmount(ceiling * 0.5)}</span>
+        <span>${compactAxisAmount(ceiling * 0.25)}</span>
         <span>0</span>
       </div>
       <div class="dash-chart-plot ${isDense ? 'is-dense' : ''}">
-        <div class="dash-chart-gridlines" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+        <div class="dash-chart-gridlines" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
         <div class="dash-chart-cols">${colsHtml}</div>
       </div>
     </div>
+    <div class="dash-chart-xtitle">${esc(xAxisCaption)}</div>
   `;
 }
 
@@ -4910,8 +5103,8 @@ function renderDashboard() {
     ${(canSales || canReports) ? `
     <section class="dashboard-grid">
       <article class="panel">
-        <div class="panel-header"><div><h2 class="panel-title">Sales &amp; Cash Outflow</h2><p class="panel-subtitle">Live ${dashboardRange === 'All time' ? 'monthly' : 'daily'} comparison · ${esc(dashboardRange.toLowerCase())}</p></div><div class="legend"><span><i style="background:#087f9d"></i>Sales</span><span><i style="background:#ff6a00"></i>Purchases &amp; Expenses</span></div></div>
-        ${barChart(dashboardRange)}
+        <div class="panel-header"><div><h2 class="panel-title">${getDashChartConfig().showOutflow ? 'Sales &amp; Cash Outflow' : 'Sales Comparison'}</h2><p class="panel-subtitle">Comparable ${getDashChartConfig().granularity} sales amount · amount vs ${getDashChartConfig().granularity === 'daily' ? 'days' : getDashChartConfig().granularity === 'monthly' ? 'months' : 'years'}</p></div><div class="legend"><span><i style="background:#087f9d"></i>Sales</span>${getDashChartConfig().showOutflow ? '<span><i style="background:#ff6a00"></i>Purchases &amp; Expenses</span>' : ''}</div></div>
+        ${barChart()}
       </article>
       <article class="panel">
         <div class="panel-header"><div><h2 class="panel-title">Sales by payment method</h2><p class="panel-subtitle">Share of transaction value · ${esc(dashboardRange.toLowerCase())}</p></div>${canReports ? '<button class="text-link" data-page="reports">Details</button>' : ''}</div>
@@ -12135,6 +12328,29 @@ function handleAction(button) {
       render();
       break;
     }
+    case 'set-chart-granularity': {
+      const g = button.dataset.granularity;
+      if (['daily', 'monthly', 'yearly'].includes(g)) {
+        localStorage.setItem('tide-erp-chart-granularity', g);
+        render();
+      }
+      break;
+    }
+    case 'set-chart-series': {
+      const s = button.dataset.series === 'both' ? 'both' : 'sales';
+      localStorage.setItem('tide-erp-chart-series', s);
+      render();
+      break;
+    }
+    case 'set-chart-period': {
+      const g = button.dataset.granularity || getDashChartConfig().granularity;
+      const p = button.dataset.period || '';
+      if (['daily', 'monthly', 'yearly'].includes(g)) localStorage.setItem('tide-erp-chart-granularity', g);
+      if (p && g === 'daily') localStorage.setItem('tide-erp-chart-period-daily', p);
+      if (p && g === 'monthly') localStorage.setItem('tide-erp-chart-period-monthly', p);
+      render();
+      break;
+    }
     case 'set-home-debts-filter': {
       const nextFilter = button.dataset.filter || 'all';
       if (['all', 'customers', 'suppliers'].includes(nextFilter)) {
@@ -14143,6 +14359,12 @@ document.addEventListener('change', event => {
   }
   if (event.target.id === 'dashboard-range') {
     dashboardRange = event.target.value;
+    render();
+  }
+  if (event.target.id === 'dash-chart-period') {
+    const cfg = getDashChartConfig();
+    if (cfg.granularity === 'daily') localStorage.setItem('tide-erp-chart-period-daily', event.target.value);
+    else if (cfg.granularity === 'monthly') localStorage.setItem('tide-erp-chart-period-monthly', event.target.value);
     render();
   }
   if (event.target.id === 'product-csv-file' && event.target.files?.[0]) {
