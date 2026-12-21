@@ -31,6 +31,7 @@ function clearSavedAuthSession() {
 const initialState = {
   version: 3,
   companyName: 'My Company',
+  businessType: 'hybrid',
   companyLogo: '',
   companyAddress: 'Dar es Salaam, Tanzania',
   companyPhone: '',
@@ -96,6 +97,7 @@ const initialState = {
   trashBin: [],
   activityLog: [],
   stockTransfers: [],
+  grns: [],
   stocktakeDraft: null,
   stocktakes: [
     {
@@ -123,9 +125,31 @@ const initialState = {
 
 const branchCollections = [
   'products', 'customers', 'suppliers', 'orders', 'sales',
-  'returns', 'purchaseReturns', 'purchases', 'expenses', 'entries', 'queue',
+  'returns', 'purchaseReturns', 'purchases', 'grns', 'expenses', 'entries', 'queue',
   'stockMovements', 'trashBin', 'stocktakeDraft', 'stocktakes'
 ];
+
+const BUSINESS_MODE_META = {
+  hybrid: { label: 'Wholesale & Retail (Hybrid)', short: 'Hybrid', desc: 'Balanced setup with fast POS counter checkout plus full B2B sales orders, credit limits, delivery notes, and GRN receiving.' },
+  wholesale: { label: 'Wholesale / Distribution', short: 'Wholesale', desc: 'Prioritizes B2B sales orders, shipping & delivery notes, customer credit limits & ratings, PO/GRN receiving, supplier scorecards, and executive reports. POS stays available in the menu.' },
+  retail: { label: 'Retail / Fast Service', short: 'Retail', desc: 'Prioritizes fast counter checkout (POS), rapid barcode/quantity entry, fast-moving product sorting, and quick daily cash summaries.' }
+};
+
+function normalizeBusinessMode(val, allowInherit = false) {
+  const v = String(val || '').trim().toLowerCase();
+  if (['retail', 'wholesale', 'hybrid'].includes(v)) return v;
+  return allowInherit ? 'inherit' : 'hybrid';
+}
+
+function getEffectiveBusinessMode(branch = activeBranch) {
+  const bMode = normalizeBusinessMode(branch?.businessMode, true);
+  if (bMode !== 'inherit') return bMode;
+  return normalizeBusinessMode(state?.businessType, false);
+}
+
+function businessModeLabel(mode) {
+  return BUSINESS_MODE_META[mode]?.label || BUSINESS_MODE_META.hybrid.label;
+}
 
 let state = structuredClone(initialState);
 let activeBranch = state.branches[0];
@@ -448,7 +472,7 @@ function canPerformAction(action, element = null) {
     case 'delete-product': return require('inventory', 'delete-products');
     case 'bulk-delete-products': return require('inventory', 'delete-products');
     case 'adjust-stock': case 'bulk-stock-adjust': return require('inventory', 'adjust-stock');
-    case 'new-stock-transfer': return require('inventory', 'adjust-stock') || require('branches', 'manage');
+    case 'new-stock-transfer': case 'add-transfer-line': case 'remove-transfer-line': return require('inventory', 'adjust-stock') || require('branches', 'manage');
     case 'bulk-stocktake': case 'open-stocktake': case 'finalize-stocktake': case 'resume-stocktake': case 'pause-stocktake': case 'discard-stocktake-draft':
     case 'stocktake-add-all': case 'stocktake-clear-all': case 'stocktake-fill-current': case 'stocktake-pick-product': case 'stocktake-remove-item':
       return require('inventory', 'stocktake');
@@ -506,7 +530,10 @@ function canPerformAction(action, element = null) {
     case 'toggle-user': return require('users', 'activate');
     case 'delete-user': return user.isBootstrap || (isAdministratorUser(user) && require('users', 'delete'));
     case 'view-user-activity': return user.isBootstrap || isAdministratorUser(user) || require('users', 'view');
-    case 'new-branch': return user.isBootstrap || (isAdministratorUser(user) && require('branches', 'manage'));
+    case 'new-branch': case 'edit-branch': return user.isBootstrap || (isAdministratorUser(user) && require('branches', 'manage'));
+    case 'print-delivery-note': case 'update-order-delivery': return require('sales', 'view') || require('sales', 'edit');
+    case 'print-grn': return require('purchases', 'view') || require('purchases', 'receive');
+    case 'print-stock-transfer': return require('inventory', 'view') || require('branches', 'view');
     case 'open-branch': return userCanManageAllBranches(user) && require('branches', 'open');
     case 'select-transaction-product': case 'remove-transaction-product': case 'add-transaction-product-btn': {
       const txKind = element?.dataset?.kind || (element?.closest?.('#purchase-product-lines') ? 'purchase' : 'order');
@@ -914,6 +941,18 @@ function renderAuthGate(message = '', initialTab = 'login') {
               </div>
             </div>
 
+            <div class="form-group">
+              <label for="reg-business-type">Business Type / Operating Mode</label>
+              <div class="input-wrap">
+                <span class="input-icon">🏪</span>
+                <select name="reg-business-type" id="reg-business-type">
+                  <option value="hybrid" selected>Wholesale &amp; Retail (Hybrid) — Balanced</option>
+                  <option value="wholesale">Wholesale / Distribution — Orders, Credit, Delivery &amp; GRN</option>
+                  <option value="retail">Retail — Fast Counter Service &amp; POS</option>
+                </select>
+              </div>
+            </div>
+
             <div class="auth-section-divider">Administrator Account</div>
 
             <div class="form-group">
@@ -1032,11 +1071,12 @@ function switchAuthTab(tab) {
   }
 }
 
-function createBlankWorkspaceState({ companyName, branchName = 'Main branch', currency = 'TZS', adminUser = null } = {}) {
-  const mainBranch = { id: 'BR-MAIN', name: branchName || 'Main branch', status: 'Active' };
+function createBlankWorkspaceState({ companyName, branchName = 'Main branch', currency = 'TZS', businessType = 'hybrid', adminUser = null } = {}) {
+  const mainBranch = { id: 'BR-MAIN', name: branchName || 'Main branch', status: 'Active', businessMode: 'inherit' };
   return {
     version: 3,
     companyName: companyName || 'My Company',
+    businessType: normalizeBusinessMode(businessType, false),
     companyLogo: '',
     companyAddress: '',
     companyPhone: '',
@@ -1054,6 +1094,7 @@ function createBlankWorkspaceState({ companyName, branchName = 'Main branch', cu
     returns: [],
     purchaseReturns: [],
     purchases: [],
+    grns: [],
     expenses: [],
     entries: [],
     queue: [],
@@ -1088,6 +1129,7 @@ function createBlankWorkspaceState({ companyName, branchName = 'Main branch', cu
     trashBin: [],
     activityLog: [],
     stockTransfers: [],
+  grns: [],
     stocktakeDraft: null,
     stocktakes: [],
     isRegistered: true
@@ -1207,6 +1249,7 @@ async function handleRegister(form) {
   const companyName = (form.elements['reg-company-name']?.value || '').trim();
   const branchName = (form.elements['reg-branch-name']?.value || '').trim() || 'Main branch';
   const currency = form.elements['reg-currency']?.value || 'TZS';
+  const businessType = normalizeBusinessMode(form.elements['reg-business-type']?.value, false);
   const fullName = (form.elements['reg-fullname']?.value || '').trim();
   const username = normalizedLogin(form.elements['reg-username']?.value || '');
   const email = normalizedLogin(form.elements['reg-email']?.value || '');
@@ -1278,6 +1321,7 @@ async function handleRegister(form) {
       companyName,
       branchName,
       currency,
+      businessType,
       adminUser
     });
 
@@ -3495,7 +3539,7 @@ function openBranchSwitcherPanel(anchorEl = null) {
 
   panel.querySelector('[data-branch-dialog="new-branch"]')?.addEventListener('click', () => {
     panel.remove();
-    openDialog('new-branch', 'Add branch', 'Create an independent workspace for another location.', inputField('branch-name', 'Branch name', 'e.g. Arusha branch', 'text', true));
+    openBranchForm();
   });
 }
 
@@ -4315,21 +4359,30 @@ function renderHome() {
   const branchTitle = activeBranchObj ? activeBranchObj.name : (state.branch || 'Main branch');
   const branchStatus = activeBranchObj && activeBranchObj.status === 'Inactive' ? 'Closed' : 'Active';
 
-  const allHubActions = [
+  const bizMode = getEffectiveBusinessMode(activeBranchObj);
+  const baseHubActions = [
     { page: 'dashboard', icon: '◫', title: 'View Dashboard', desc: 'View Trends and Performance' },
-    { page: 'pos', icon: '🛒', title: 'Make a Sale', desc: 'Process sales and Print Receipts' },
-    { page: 'sales', icon: '↗', title: 'Sales & Orders', desc: 'Manage customer orders and invoices' },
+    { page: 'pos', icon: '🛒', title: 'Make a Sale', desc: 'Process sales and Print Receipts', fast: bizMode === 'retail' },
+    { page: 'sales', icon: '↗', title: 'Sales & Orders', desc: bizMode === 'wholesale' ? 'B2B orders, shipping, delivery notes & invoices' : 'Manage customer orders and invoices', fast: bizMode === 'wholesale' },
     { page: 'products', icon: '📦', title: 'Product Management', desc: 'Catalog, pricing, SKU, barcodes, and expiry' },
-    { page: 'inventory', icon: '▤', title: 'Inventory Management', desc: 'Physical counts, stock takes, and audit history' },
-    { page: 'purchases', icon: '🚚', title: 'Purchases', desc: 'Manage supplier orders and restock' },
+    { page: 'inventory', icon: '▤', title: 'Inventory Management', desc: 'Physical counts, branch transfers & audit history' },
+    { page: 'purchases', icon: '🚚', title: bizMode === 'wholesale' ? 'Purchases & GRN' : 'Purchases', desc: bizMode === 'wholesale' ? 'Purchase orders, Goods Received Notes & restock' : 'Manage supplier orders and restock' },
     { page: 'expenses', icon: '🧾', title: 'Expenses', desc: 'View, filter, settle, and track all business expenses' },
-    { page: 'reports', icon: '📊', title: 'Reports', desc: 'Product reports, payments, and financial insights' },
+    { page: 'reports', icon: '📊', title: 'Reports', desc: bizMode === 'wholesale' ? 'Aging debts, supplier scorecards & financial reports' : 'Product reports, payments, and financial insights' },
     { page: 'accounting', icon: '◈', title: 'Accounting & Ledger', desc: 'Customer and supplier account balances' },
-    { page: 'customers', icon: '💳', title: 'Customers', desc: 'Manage customers and receivables' },
-    { page: 'suppliers', icon: '♧', title: 'Suppliers', desc: 'Manage suppliers and payables', mobileOnly: true },
+    { page: 'customers', icon: '💳', title: bizMode === 'wholesale' ? 'Customers & Credit' : 'Customers', desc: bizMode === 'wholesale' ? 'Credit limits, ratings, debts & receivables' : 'Manage customers and receivables' },
+    { page: 'suppliers', icon: '♧', title: 'Suppliers', desc: bizMode === 'wholesale' ? 'Supplier assessment, ratings & payables' : 'Manage suppliers and payables', mobileOnly: bizMode !== 'wholesale' },
     { page: 'users', icon: '👤', title: 'Users & Staff', desc: 'Manage accounts, roles, and access', mobileOnly: true },
-    { page: 'branches', icon: '🏢', title: 'Branch Management', desc: 'Manage branches and locations' }
+    { page: 'branches', icon: '🏢', title: 'Branch Management', desc: 'Manage branches and inter-branch stock transfers' }
   ];
+  const modeOrder = bizMode === 'wholesale'
+    ? ['sales', 'customers', 'purchases', 'suppliers', 'reports', 'inventory', 'products', 'accounting', 'dashboard', 'pos', 'expenses', 'branches', 'users']
+    : bizMode === 'retail'
+      ? ['pos', 'products', 'sales', 'inventory', 'dashboard', 'purchases', 'expenses', 'customers', 'reports', 'accounting', 'branches', 'suppliers', 'users']
+      : null;
+  const allHubActions = modeOrder
+    ? modeOrder.map(p => baseHubActions.find(a => a.page === p)).filter(Boolean)
+    : baseHubActions;
 
   // Only display actions authorized to the specific user
   const visibleActions = allHubActions.filter(item =>
@@ -4372,7 +4425,7 @@ function renderHome() {
         <h1 class="hub-title">${esc(companyTitle)}</h1>
         <div class="hub-meta-row">
           <span class="hub-status-dot ${branchStatus === 'Closed' ? 'dot-closed' : ''}"></span>
-          <span>${esc(branchTitle)} · ${esc(userDisplay)}</span>
+          <span>${esc(branchTitle)} · ${esc(userDisplay)}${bizMode !== 'hybrid' ? ` · <strong class="hub-mode-tag">${esc(BUSINESS_MODE_META[bizMode].short)}</strong>` : ''}</span>
           ${canViewPage('settings', user) ? `
             <span class="hub-status-divider">|</span>
             <button type="button" class="hub-edit-link" data-page="settings" title="Edit company and branch profile">✎ Edit profile</button>
@@ -5169,7 +5222,8 @@ function renderDashboard() {
     `)}
     ${renderNoticeBoard()}
     ${metrics.length ? `<section class="metric-grid">${metrics.join('')}</section>` : ''}
-    ${(canSales || canReports) ? `
+      ${getEffectiveBusinessMode() === 'wholesale' ? renderWholesaleDashboardPulse() : ''}
+      ${(canSales || canReports) ? `
     <section class="dashboard-grid">
       <article class="panel">
         <div class="panel-header"><div><h2 class="panel-title">Sales</h2><p class="panel-subtitle">${getDashChartConfig().granularity === 'daily' ? 'Daily sales · amount vs days' : getDashChartConfig().granularity === 'monthly' ? 'Monthly sales · amount vs months' : 'Yearly sales · amount vs years'}</p></div><div class="legend"><span><i style="background:var(--brand-chart, #087f9d)"></i>Sales</span>${getDashChartConfig().showOutflow ? '<span><i style="background:#ff6a00"></i>Purchases &amp; Expenses</span>' : ''}</div></div>
@@ -5618,7 +5672,13 @@ function completePOS() {
   const total = posCart.reduce((sum, line) => sum + line.qty * line.price, 0);
   const existing = state.orders.find(order => order.id === posDraftOrderId && order.source === 'POS' && order.status === 'Draft');
   const creditCustomer = state.customers.find(item => item.name === customer), creditLimit = Number(creditCustomer?.creditLimit) || 0;
-  if (method === 'Credit' && creditLimit > 0 && (Number(creditCustomer.balance) || 0) + total > creditLimit) { toast(`Credit limit exceeded for ${customer}`); return; }
+  if (method === 'Credit' && creditLimit > 0) {
+    const prof = getCustomerCreditProfile(creditCustomer);
+    if (prof.outstanding + total > creditLimit) {
+      toast(`Credit limit exceeded for ${customer} · Limit ${money(creditLimit)}, Current debt ${money(prof.outstanding)}, Available ${money(prof.available)}`);
+      return;
+    }
+  }
 
   for (const line of posCart) {
     const product = state.products.find(p => p.id === line.id);
@@ -5931,6 +5991,8 @@ function mobileSalesCards(rows) {
                 <button data-action="edit-order" data-id="${esc(order.id)}">Edit ${pos ? 'sale' : 'order'}</button>
                 <button data-action="view-order" data-id="${esc(order.id)}">View ${pos ? 'sale' : 'order'}</button>
                 <button data-action="manage-delivery-issues" data-id="${esc(order.id)}">⚠️ Delivery mistakes ${hasDiscrepancies ? `(${discrepancies.length})` : ''}</button>
+                <button data-action="update-order-delivery" data-id="${esc(order.id)}">🚚 Delivery status${order.delivery?.status ? ` (${esc(order.delivery.status)})` : ''}</button>
+                <button data-action="print-delivery-note" data-id="${esc(order.id)}">📋 Delivery note</button>
                 <button data-action="print-order-invoice" data-id="${esc(order.id)}" ${draft && pos ? 'disabled title="Complete the POS sale first"' : ''}>Print invoice</button>
                 <button data-action="print-thermal-receipt" data-id="${esc(order.id)}" ${draft && pos ? 'disabled title="Complete the POS sale first"' : ''}>🧾 Receipt (${esc(state.receiptWidth || '80mm')})</button>
                 <button data-action="add-order-payment" data-id="${esc(order.id)}" ${draft && pos ? 'disabled title="Complete the POS sale first"' : ''}>Add payment</button>
@@ -5968,6 +6030,7 @@ function mobileSalesCards(rows) {
           <span class="status-pill ${statusClass(order.status)}">${esc(order.status)}</span>
           ${deliveryBadge}
           ${attCount > 0 ? `<span class="status-pill status-attachment">📎 ${attCount}</span>` : ''}
+          ${order.delivery?.status ? `<span class="status-pill mob-sc-ship-pill">🚚 ${esc(order.delivery.status)}</span>` : ''}
         </div>
       </article>
     `;
@@ -6014,6 +6077,7 @@ function salesRows(rows) {
           <small class="row-source">${pos ? 'POS sale' : 'Sales order'}</small>
           ${Array.isArray(order.attachments) && order.attachments.length > 0 ? `<div style="margin-top:4px"><span class="status-pill status-attachment" title="${order.attachments.length} document(s) attached">📎 ${order.attachments.length} attachment${order.attachments.length > 1 ? 's' : ''}</span></div>` : ''}
           ${hasDiscrepancies ? `<div style="margin-top:4px"><span class="status-pill status-issue" title="${discrepancies.length} delivery mistake(s) reported">${unresolvedCount > 0 ? '⚠️' : '✓'} ${discrepancies.length} Delivery Mistake${discrepancies.length > 1 ? 's' : ''}${unresolvedCount > 0 ? ` (${unresolvedCount} open)` : ''}</span></div>` : ''}
+          ${order.delivery?.status ? `<div style="margin-top:4px"><span class="status-pill order-delivery-pill" title="${esc([order.delivery.driver, order.delivery.vehicle, order.delivery.address].filter(Boolean).join(' · '))}">🚚 ${esc(order.delivery.status)}</span></div>` : ''}
         </td>
         <td>${esc(order.customer)}</td>
         <td>${meta.createdBy ? `<span class="row-actor-pill">${esc(meta.createdBy)}</span>` : '<span class="muted">—</span>'}</td>
@@ -6676,6 +6740,38 @@ function openBarcodeScanner(target = 'pos') {
 /**
  * Inter-Branch Stock Transfer Dialog
  */
+function addStockTransferLineRow(productId, qty = 1) {
+  const host = document.getElementById('transfer-lines-host');
+  if (!host) return;
+  const product = (state.products || []).find(p => p.id === productId);
+  if (!product) return;
+  const maxStock = Math.max(0, Number(product.stock) || 0);
+  if (maxStock <= 0) { toast(`${product.name} has 0 stock in this branch`); return; }
+  const escaped = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(product.id) : product.id.replace(/"/g, '\\"');
+  const existing = host.querySelector(`.transfer-line-row[data-product-id="${escaped}"]`);
+  if (existing) {
+    const inp = existing.querySelector('.transfer-line-qty');
+    if (inp) inp.value = String(Math.min(maxStock, (Number(inp.value) || 0) + (Number(qty) || 1)));
+    return;
+  }
+  const emptyMsg = host.querySelector('.transfer-lines-empty');
+  if (emptyMsg) emptyMsg.remove();
+  const row = document.createElement('div');
+  row.className = 'transfer-line-row';
+  row.dataset.productId = product.id;
+  row.innerHTML = `
+    <div class="transfer-line-copy">
+      <strong>${esc(product.name)}</strong>
+      <small>${esc(product.id)} · ${maxStock} ${esc(product.unit || 'units')} available</small>
+    </div>
+    <div class="transfer-line-ctrl">
+      <input type="number" step="any" min="1" max="${maxStock}" class="transfer-line-qty" value="${Math.min(maxStock, Math.max(1, Number(qty) || 1))}" aria-label="Transfer qty for ${esc(product.name)}">
+      <button type="button" class="button small" data-action="remove-transfer-line" title="Remove item">×</button>
+    </div>
+  `;
+  host.append(row);
+}
+
 function openStockTransferDialog() {
   const otherBranches = (state.branches || []).filter(b => b.status !== 'Inactive' && b.id !== activeBranch?.id);
   if (!otherBranches.length) {
@@ -6696,28 +6792,98 @@ function openStockTransferDialog() {
 
   const content = `
     <div class="inline-note" style="margin-bottom:12px">
-      Transferring from: <strong>${esc(activeBranch?.name || state.branch)}</strong> (${esc(activeBranch?.id || 'BR-MAIN')})
+      Company: <strong>${esc(state.companyName || 'My Company')}</strong> · From: <strong>${esc(activeBranch?.name || state.branch)}</strong> (${esc(activeBranch?.id || 'BR-MAIN')})
     </div>
     <div class="form-grid">
       <div class="field full">
-        <label for="transfer-dest-branch">Destination branch</label>
+        <label for="transfer-dest-branch">Destination branch (same company)</label>
         <select id="transfer-dest-branch" name="transfer-dest-branch" required>${branchOptions}</select>
       </div>
       <div class="field full">
-        <label for="transfer-product-id">Product to transfer</label>
-        <select id="transfer-product-id" name="transfer-product-id" required>${productOptions}</select>
+        <label for="transfer-product-id">Add product(s) to transfer</label>
+        <div class="transfer-picker-row">
+          <select id="transfer-product-id" name="transfer-product-id">${productOptions}</select>
+          <input id="transfer-qty" name="transfer-qty" type="number" step="any" min="1" value="1" placeholder="Qty" style="width:82px" aria-label="Quantity">
+          <button type="button" class="button small primary" data-action="add-transfer-line">＋ Add</button>
+        </div>
+        <small class="field-hint">Click <strong>＋ Add</strong> to transfer multiple products in one batch, or confirm directly for the selected item.</small>
       </div>
-      ${inputField('transfer-qty', 'Quantity to transfer', 'e.g. 10', 'number', true, '1')}
-      ${inputField('transfer-note', 'Transfer note / reference', 'e.g. Weekly branch restock', 'text', false, '')}
+      <div class="field full">
+        <div class="transfer-lines-host" id="transfer-lines-host">
+          <div class="transfer-lines-empty">No extra items queued yet — selected product above will be transferred, or click ＋ Add for a multi-item batch.</div>
+        </div>
+      </div>
+      <div class="field full">
+        ${inputField('transfer-note', 'Transfer note / reference', 'e.g. Weekly branch restock', 'text', false, '')}
+      </div>
     </div>
   `;
   openDialog(
     'stock-transfer',
     '⇄ Transfer Stock Between Branches',
-    'Deducts stock from the current branch and immediately adds it to the destination branch in cloud storage.',
+    'Moves one or multiple products from the current branch to another branch of the same company.',
     content,
     'Confirm stock transfer'
   );
+}
+
+function printStockTransferNote(transferId) {
+  const tr = (state.stockTransfers || []).find(t => t.id === transferId);
+  if (!tr) { toast('Stock transfer record not found'); return false; }
+  const items = Array.isArray(tr.items) && tr.items.length
+    ? tr.items
+    : [{ productId: tr.productId, productName: tr.productName || tr.productId, qty: tr.qty, unit: tr.unit || 'Piece' }];
+  const totalUnits = items.reduce((s, i) => s + (Number(i.qty) || 0), 0);
+  const rowsHtml = items.map((i, idx) => `<tr><td>${idx + 1}</td><td><strong>${esc(i.productName || i.productId)}</strong><br><small style="color:#64748b">${esc(i.productId || '')}</small></td><td style="text-align:center"><strong>${i.qty}</strong> ${esc(i.unit || '')}</td><td style="text-align:center">☐</td></tr>`).join('');
+  const popup = window.open('', '_blank', 'width=820,height=880');
+  if (!popup) { toast('Please allow pop-ups to print the Stock Transfer Note'); return false; }
+  popup.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Transfer Note ${esc(tr.id)}</title><style>
+    body{font-family:'IBM Plex Sans',Arial,sans-serif;color:#0f172a;padding:28px;max-width:760px;margin:0 auto}
+    .head{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #0a1e36;padding-bottom:14px;margin-bottom:18px}
+    .brand{display:flex;align-items:center;gap:12px}
+    .brand img{max-height:54px;max-width:140px;object-fit:contain}
+    h1{margin:0;font-size:22px;color:#0a1e36}
+    .tag{display:inline-block;background:#087f9d;color:#fff;padding:4px 10px;border-radius:6px;font-size:12px;font-weight:700;letter-spacing:.05em}
+    .route{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:18px;font-size:13px}
+    .box{border:1px solid #cbd8e6;border-radius:8px;padding:10px 12px;background:#f8fafc}
+    table{width:100%;border-collapse:collapse;font-size:13px;margin-bottom:20px}
+    th,td{border:1px solid #cbd8e6;padding:8px 10px;text-align:left}
+    th{background:#0a1e36;color:#fff;font-size:11px;text-transform:uppercase}
+    .sigs{display:grid;grid-template-columns:1fr 1fr;gap:24px;margin-top:34px;font-size:12px}
+    .sig-line{border-top:1px solid #334155;padding-top:6px;margin-top:36px}
+    @media print{body{padding:12px}}
+  </style></head><body>
+    <div class="head">
+      <div class="brand">
+        ${state.companyLogo ? `<img src="${esc(state.companyLogo)}" alt="Logo">` : ''}
+        <div>
+          <h1>${esc(state.companyName || 'Tide ERP')}</h1>
+          <div style="font-size:12px;color:#475569">Inter-Branch Stock Transfer</div>
+        </div>
+      </div>
+      <div style="text-align:right">
+        <span class="tag">STOCK TRANSFER NOTE</span>
+        <div style="margin-top:6px;font-size:13px"><strong>Ref:</strong> ${esc(tr.id)}</div>
+        <div style="font-size:12px;color:#475569">Date: ${dateLabel(tr.date)}</div>
+      </div>
+    </div>
+    <div class="route">
+      <div class="box"><div><strong>From Branch:</strong> ${esc(tr.fromBranchName || tr.fromBranchId)}</div><div><strong>Dispatched By:</strong> ${esc(tr.user || '—')}</div></div>
+      <div class="box"><div><strong>To Branch:</strong> ${esc(tr.toBranchName || tr.toBranchId)}</div><div><strong>Note:</strong> ${esc(tr.note || '—')}</div></div>
+    </div>
+    <table>
+      <thead><tr><th style="width:40px">#</th><th>Product &amp; SKU</th><th style="width:140px;text-align:center">Quantity</th><th style="width:90px;text-align:center">Received</th></tr></thead>
+      <tbody>${rowsHtml}</tbody>
+      <tfoot><tr><td colspan="2" style="text-align:right"><strong>Total units</strong></td><td style="text-align:center"><strong>${totalUnits}</strong></td><td></td></tr></tfoot>
+    </table>
+    <div class="sigs">
+      <div><strong>Dispatched By (Source Branch)</strong><div class="sig-line">Name, Signature &amp; Date</div></div>
+      <div><strong>Received By (Destination Branch)</strong><div class="sig-line">Name, Signature &amp; Date</div></div>
+    </div>
+  </body></html>`);
+  popup.document.close();
+  setTimeout(() => { try { popup.focus(); popup.print(); } catch {} }, 250);
+  return true;
 }
 
 // Stock Taking System (Multi-Product, Fast Operations, Expiry Date & Pause/Resume)
@@ -7470,17 +7636,24 @@ function renderInventoryManagement() {
             </tr>
           </thead>
           <tbody>
-            ${(state.stockTransfers || []).length ? (state.stockTransfers || []).map(tr => `
+            ${(state.stockTransfers || []).length ? (state.stockTransfers || []).map(tr => {
+              const items = Array.isArray(tr.items) && tr.items.length ? tr.items : [{ productId: tr.productId, productName: tr.productName || tr.productId, qty: tr.qty, unit: tr.unit || '' }];
+              const prodCell = items.length === 1
+                ? `<strong>${esc(items[0].productName || items[0].productId)}</strong><br><small class="muted">${esc(items[0].productId || '')}</small>`
+                : `<strong>${items.length} products</strong><br><small class="muted">${esc(items.slice(0, 2).map(i => i.productName).join(', '))}${items.length > 2 ? ` +${items.length - 2} more` : ''}</small>`;
+              const qtyTotal = items.reduce((s, i) => s + (Number(i.qty) || 0), 0);
+              return `
               <tr>
                 <td><strong>${dateLabel(tr.date)}</strong></td>
-                <td><small>${esc(tr.id)}</small></td>
-                <td><strong>${esc(tr.productName || tr.productId)}</strong><br><small class="muted">${esc(tr.productId)}</small></td>
+                <td><small>${esc(tr.id)}</small><br><button type="button" class="text-link" style="font-size:11px" data-action="print-stock-transfer" data-id="${esc(tr.id)}">🖨 Print note</button></td>
+                <td>${prodCell}</td>
                 <td><span class="transfer-route-badge">${esc(tr.fromBranchName || tr.fromBranchId)} → ${esc(tr.toBranchName || tr.toBranchId)}</span></td>
-                <td><strong>${Number(tr.qty || 0)} ${esc(tr.unit || '')}</strong></td>
+                <td><strong>${qtyTotal}${items.length === 1 && items[0].unit ? ` ${esc(items[0].unit)}` : ' units'}</strong></td>
                 <td>${esc(tr.note || '—')}</td>
                 <td>${esc(tr.user || '—')}</td>
               </tr>
-            `).join('') : emptyRow(7, 'No inter-branch stock transfers recorded yet. Click "Transfer stock" to move inventory between branches.')}
+            `;
+            }).join('') : emptyRow(7, 'No inter-branch stock transfers recorded yet. Click "Transfer stock" to move inventory between branches.')}
           </tbody>
         </table>
       </div>
@@ -8581,11 +8754,14 @@ function renderPurchases() {
     const net = Math.max(0, p.total - (p.returned || 0));
     const paymentStatus = (p.paid || 0) >= net ? 'Fully paid' : p.paid ? 'Partially paid' : 'Due';
     const status = p.status === 'Pending' ? 'Final' : p.status;
+    const grns = (state.grns || []).filter(g => g.purchaseId === p.id);
     const meta = resolveRecordCreatedMeta(p);
+    const canReceiveMore = p.status === 'Pending' || p.status === 'Partially received';
     return `
       <tr>
         <td>
           <strong>${esc(p.id)}</strong>
+          ${grns.length ? `<div style="margin-top:4px"><span class="status-pill status-paid" style="font-size:10px;padding:1.5px 7px">📋 ${grns.length} GRN${grns.length > 1 ? 's' : ''}</span></div>` : ''}
           ${Array.isArray(p.attachments) && p.attachments.length > 0 ? `<div style="margin-top:4px"><span class="status-pill status-attachment" title="${p.attachments.length} document(s) attached">📎 ${p.attachments.length} attachment${p.attachments.length > 1 ? 's' : ''}</span></div>` : ''}
         </td>
         <td>${esc(p.supplier)}</td>
@@ -8594,7 +8770,7 @@ function renderPurchases() {
           ${meta.timeText ? `<small class="row-time">${esc(meta.timeText)}</small>` : ''}
         </td>
         <td>${meta.createdBy ? `<span class="row-actor-pill">${esc(meta.createdBy)}</span>` : '<span class="muted">—</span>'}</td>
-        <td>${(p.lines || []).reduce((sum, l) => sum + l.qty, 0)} units</td>
+        <td>${(p.lines || []).reduce((sum, l) => sum + (Number(l.qty) || 0), 0)} units</td>
         <td><strong>${money(p.total)}</strong></td>
         <td><span class="status-pill ${statusClass(paymentStatus)}">${paymentStatus}</span></td>
         <td><span class="status-pill ${statusClass(status)}">${esc(status)}</span></td>
@@ -8604,9 +8780,10 @@ function renderPurchases() {
             <div class="order-actions-menu">
               <button data-action="view-purchase" data-id="${esc(p.id)}">View purchase</button>
               <button data-action="edit-purchase" data-id="${esc(p.id)}">Edit purchase order</button>
-              ${p.status === 'Pending' ? `<button data-action="receive-purchase" data-id="${esc(p.id)}">Receive stock</button>` : ''}
-              ${p.status === 'Received' && (p.paid || 0) < net ? `<button data-action="purchase-payment" data-id="${esc(p.id)}">Add payment</button>` : ''}
-              ${p.status === 'Received' ? `<button data-action="return-purchase" data-id="${esc(p.id)}">Supplier return</button>` : ''}
+              ${canReceiveMore ? `<button data-action="receive-purchase" data-id="${esc(p.id)}">📋 Receive stock / GRN</button>` : ''}
+              ${grns.length ? `<button data-action="print-grn" data-id="${esc(grns[0].id)}">🖨 Print latest GRN (${esc(grns[0].id)})</button>` : ''}
+              ${(p.status === 'Received' || p.status === 'Partially received') && (p.paid || 0) < net ? `<button data-action="purchase-payment" data-id="${esc(p.id)}">Add payment</button>` : ''}
+              ${(p.status === 'Received' || p.status === 'Partially received') ? `<button data-action="return-purchase" data-id="${esc(p.id)}">Supplier return</button>` : ''}
               <button class="danger-action" data-action="delete-purchase" data-id="${esc(p.id)}">Delete purchase${isWorkspaceAdministrator() && p.status === 'Received' ? ' · admin override' : ''}</button>
             </div>
           </details>
@@ -8620,9 +8797,10 @@ function renderPurchases() {
       <button class="button primary" data-action="new-purchase">＋ Purchase order</button>
     `)}
     <section class="summary-strip">
-      <div class="summary-mini"><small>Open purchases</small><strong>${state.purchases.filter(p => p.status === 'Pending').length}</strong></div>
+      <div class="summary-mini"><small>Open / Partial POs</small><strong>${state.purchases.filter(p => p.status === 'Pending' || p.status === 'Partially received').length}</strong></div>
       <div class="summary-mini"><small>Supplier debt due</small><strong>${money(due)}</strong></div>
-      <div class="summary-mini"><small>Received</small><strong>${state.purchases.filter(p => p.status === 'Received').length}</strong></div>
+      <div class="summary-mini"><small>Received POs</small><strong>${state.purchases.filter(p => p.status === 'Received').length}</strong></div>
+      <div class="summary-mini"><small>GRNs recorded</small><strong>${(state.grns || []).length}</strong></div>
     </section>
     <section class="table-panel">
       <div class="toolbar"><div class="toolbar-left"><h2>Purchase orders</h2></div></div>
@@ -8773,32 +8951,563 @@ function renderExpenses() {
   `;
 }
 
+// Wholesale Customer Credit Rating, Hard Limits & Delivery Note Helpers
+function parseTermsDays(termsStr) {
+  const s = String(termsStr || '').toLowerCase();
+  if (!s || s.includes('receipt') || s.includes('cash')) return 0;
+  const m = s.match(/(\d+)/);
+  return m ? Math.max(0, Number(m[1]) || 0) : 30;
+}
+
+function getCustomerCreditProfile(customer, { excludeOrderId = '' } = {}) {
+  const limit = Math.max(0, Number(customer?.creditLimit) || 0);
+  const ledgerBalance = Math.max(0, Number(customer?.balance) || 0);
+  const termsDays = parseTermsDays(customer?.terms);
+  const todayMs = Date.parse(`${today()}T00:00:00Z`) || Date.now();
+  const rows = typeof salesOrderRows === 'function' ? salesOrderRows() : (state.orders || []);
+  const custOrders = rows.filter(o =>
+    o && o.customer === customer?.name
+    && o.id !== excludeOrderId
+    && o.status !== 'Cancelled'
+    && !(o.source === 'POS' && o.status === 'Draft')
+  );
+
+  let openOrdersDue = 0;
+  let overdueAmount = 0;
+  let maxOverdueDays = 0;
+  let settledCount = 0;
+  const aging = { d0_30: 0, d31_60: 0, d61_90: 0, d90_plus: 0 };
+
+  for (const o of custOrders) {
+    const due = Math.max(0, (Number(o.total) || 0) - (Number(o.paid) || 0));
+    if (due <= 0) {
+      settledCount++;
+      continue;
+    }
+    openOrdersDue += due;
+    const baseStr = String(o.date || o.createdAt || '').slice(0, 10);
+    const baseMs = Date.parse(`${baseStr}T00:00:00Z`);
+    const ageDays = Number.isFinite(baseMs) ? Math.max(0, Math.floor((todayMs - baseMs) / 86400000)) : 0;
+    if (ageDays <= 30) aging.d0_30 += due;
+    else if (ageDays <= 60) aging.d31_60 += due;
+    else if (ageDays <= 90) aging.d61_90 += due;
+    else aging.d90_plus += due;
+
+    const overdueBy = ageDays - termsDays;
+    if (overdueBy > 0) {
+      overdueAmount += due;
+      if (overdueBy > maxOverdueDays) maxOverdueDays = overdueBy;
+    }
+  }
+
+  // If excluding an edited order, adjust ledger balance too so editing an invoiced order doesn't double-count
+  let adjustedLedger = ledgerBalance;
+  if (excludeOrderId) {
+    const excl = (state.orders || []).find(o => o.id === excludeOrderId && o.customer === customer?.name);
+    if (excl && ['Final', 'Edited', 'Completed'].includes(excl.status)) {
+      const exclDue = Math.max(0, (Number(excl.total) || 0) - (Number(excl.paid) || 0));
+      adjustedLedger = Math.max(0, adjustedLedger - exclDue);
+    }
+  }
+
+  const outstanding = Math.max(adjustedLedger, openOrdersDue);
+  const available = limit > 0 ? Math.max(0, limit - outstanding) : null;
+  const utilization = limit > 0 ? Math.round((outstanding / limit) * 100) : 0;
+
+  let rating = 'Good';
+  const manual = ['Excellent', 'Good', 'Watch', 'High Risk'].includes(customer?.creditRatingOverride)
+    ? customer.creditRatingOverride
+    : '';
+  if (manual) {
+    rating = manual;
+  } else if ((limit > 0 && outstanding >= limit) || maxOverdueDays > 30) {
+    rating = 'High Risk';
+  } else if ((limit > 0 && utilization >= 80) || overdueAmount > 0) {
+    rating = 'Watch';
+  } else if (custOrders.length === 0 && outstanding === 0) {
+    rating = 'New';
+  } else if (settledCount >= 2 && overdueAmount === 0 && (limit === 0 || utilization < 50)) {
+    rating = 'Excellent';
+  } else {
+    rating = 'Good';
+  }
+
+  return {
+    limit,
+    outstanding,
+    available,
+    utilization,
+    overdueAmount,
+    maxOverdueDays,
+    totalOrders: custOrders.length,
+    settledCount,
+    rating,
+    isManual: Boolean(manual),
+    aging
+  };
+}
+
+function creditRatingClass(rating) {
+  if (rating === 'Excellent') return 'rating-excellent';
+  if (rating === 'Good') return 'rating-good';
+  if (rating === 'Watch') return 'rating-watch';
+  if (rating === 'High Risk') return 'rating-risk';
+  return 'rating-new';
+}
+
+function updateOrderCreditBanner() {
+  const banner = document.getElementById('order-credit-banner');
+  if (!banner) return;
+  const form = document.getElementById('modal-content');
+  const customerName = document.getElementById('order-customer')?.value || 'Walk-in customer';
+  const customer = (state.customers || []).find(c => c.name === customerName);
+  const submitBtn = document.querySelector('#modal-form button[type="submit"], #app-modal button[type="submit"]');
+  if (!customer) {
+    banner.hidden = true;
+    banner.innerHTML = '';
+    if (submitBtn) submitBtn.disabled = false;
+    return;
+  }
+  const excludeOrderId = form?.dataset?.dialogKind === 'edit-order' ? (form.dataset.recordId || '') : '';
+  const prof = getCustomerCreditProfile(customer, { excludeOrderId });
+  const host = document.getElementById('order-product-lines');
+  const lines = [...(host?.querySelectorAll('.transaction-product-line') || [])];
+  const subtotal = lines.reduce((sum, row) => sum + (Number(row.querySelector('[data-line-qty]')?.value) || 0) * (Number(row.querySelector('[data-line-price]')?.value) || 0), 0);
+  const discount = Math.max(0, Number(document.getElementById('order-discount')?.value) || 0);
+  const additional = Math.max(0, Number(document.getElementById('order-additional')?.value) || 0);
+  const total = Math.max(0, subtotal - discount + additional);
+  const paid = Math.max(0, Number(document.getElementById('order-paid')?.value) || 0);
+  const newDue = Math.max(0, total - paid);
+  const projected = prof.outstanding + newDue;
+  const exceeded = prof.limit > 0 && newDue > 0 && projected > prof.limit;
+  const excess = exceeded ? projected - prof.limit : 0;
+
+  if (prof.limit <= 0 && prof.outstanding <= 0 && prof.rating === 'New') {
+    banner.hidden = true;
+    banner.innerHTML = '';
+    if (submitBtn) submitBtn.disabled = false;
+    return;
+  }
+
+  banner.hidden = false;
+  banner.className = `order-credit-banner${exceeded ? ' is-blocked' : prof.rating === 'High Risk' || prof.rating === 'Watch' ? ' is-warn' : ' is-ok'}`;
+  banner.innerHTML = `
+    <div class="ocb-head">
+      <span><strong>${esc(customer.name)}</strong> · Credit rating: <span class="credit-rating-pill ${creditRatingClass(prof.rating)}">${esc(prof.rating)}</span></span>
+      ${prof.limit > 0 ? `<span class="font-mono">Limit: <strong>${money(prof.limit)}</strong></span>` : '<span>No credit limit set</span>'}
+    </div>
+    <div class="ocb-stats">
+      <span>Current debt: <strong>${money(prof.outstanding)}</strong></span>
+      ${prof.limit > 0 ? `<span>Available: <strong>${money(prof.available)}</strong></span>` : ''}
+      ${newDue > 0 ? `<span>This order due: <strong>${money(newDue)}</strong></span>` : ''}
+    </div>
+    ${exceeded ? `<div class="ocb-block-msg">⛔ Credit limit exceeded by <strong>${money(excess)}</strong>. Collect at least <strong>${money(excess)}</strong> payment now or ask an Administrator to raise the credit limit before processing this sales order.</div>` : ''}
+  `;
+  if (submitBtn) submitBtn.disabled = exceeded;
+}
+
+function openOrderDeliveryDialog(orderId) {
+  const order = (state.orders || []).find(o => o.id === orderId);
+  if (!order) { toast('Order not found'); return; }
+  const d = order.delivery || {};
+  const statuses = ['Pending Dispatch', 'Dispatched / In Transit', 'Delivered', 'Customer Pickup'];
+  const content = `
+    <div class="form-grid">
+      ${selectField('delivery-status', 'Delivery status', statuses, d.status || 'Pending Dispatch')}
+      ${inputField('delivery-date', 'Dispatch / Delivery date', '', 'date', false, d.date || order.date || today())}
+      ${inputField('delivery-driver', 'Driver / Courier name', 'e.g. Juma Hassan / DHL', 'text', false, d.driver || '')}
+      ${inputField('delivery-vehicle', 'Vehicle / Waybill ref', 'e.g. T 412 DQX', 'text', false, d.vehicle || '')}
+      <div class="field full">
+        <label for="delivery-address">Delivery destination / address</label>
+        <input id="delivery-address" name="delivery-address" type="text" value="${esc(d.address || '')}" placeholder="e.g. Kariakoo, Uhuru St, Shop #14">
+      </div>
+    </div>
+  `;
+  openDialog('update-order-delivery', `🚚 Delivery & Shipping · ${esc(order.id)}`, `Track dispatch, driver, and delivery confirmation for ${esc(order.customer)}.`, content, 'Save delivery details');
+  document.getElementById('modal-content').dataset.recordId = order.id;
+}
+
+function printDeliveryNote(orderId) {
+  const order = salesOrderRows().find(o => o.id === orderId) || state.orders.find(o => o.id === orderId);
+  if (!order) { toast('Order not found'); return false; }
+  const d = order.delivery || {};
+  const cust = (state.customers || []).find(c => c.name === order.customer);
+  const rowsHtml = (order.items || []).map((l, idx) => {
+    const p = state.products.find(x => x.id === l.productId);
+    const name = p?.name || l.product || l.productName || l.productId;
+    const sku = p?.sku || l.productId || '—';
+    const unit = p?.unit || 'Piece';
+    return `<tr><td>${idx + 1}</td><td><strong>${esc(name)}</strong><br><small style="color:#64748b">${esc(sku)}</small></td><td style="text-align:center"><strong>${l.qty}</strong> ${esc(unit)}</td><td style="text-align:center">☐</td></tr>`;
+  }).join('') || `<tr><td colspan="4" style="text-align:center;color:#64748b">No line items</td></tr>`;
+  const totalUnits = (order.items || []).reduce((s, l) => s + (Number(l.qty) || 0), 0);
+  const popup = window.open('', '_blank', 'width=820,height=900');
+  if (!popup) { toast('Please allow pop-ups to print the Delivery Note'); return false; }
+  popup.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Delivery Note ${esc(order.id)}</title><style>
+    body{font-family:'IBM Plex Sans',Arial,sans-serif;color:#0f172a;padding:28px;max-width:760px;margin:0 auto}
+    .head{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #0a1e36;padding-bottom:14px;margin-bottom:18px}
+    .brand{display:flex;align-items:center;gap:12px}
+    .brand img{max-height:54px;max-width:140px;object-fit:contain}
+    h1{margin:0;font-size:22px;color:#0a1e36}
+    .tag{display:inline-block;background:#0a1e36;color:#fff;padding:4px 10px;border-radius:6px;font-size:12px;font-weight:700;letter-spacing:.05em}
+    .grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:18px;font-size:13px}
+    .box{border:1px solid #cbd8e6;border-radius:8px;padding:10px 12px;background:#f8fafc}
+    .box h3{margin:0 0 6px;font-size:11px;text-transform:uppercase;color:#64748b;letter-spacing:.04em}
+    table{width:100%;border-collapse:collapse;font-size:13px;margin-bottom:22px}
+    th,td{border:1px solid #cbd8e6;padding:8px 10px;text-align:left}
+    th{background:#0a1e36;color:#fff;font-size:11px;text-transform:uppercase}
+    .sigs{display:grid;grid-template-columns:1fr 1fr;gap:24px;margin-top:34px;font-size:12px}
+    .sig-line{border-top:1px solid #334155;padding-top:6px;margin-top:36px}
+    @media print{body{padding:12px}}
+  </style></head><body>
+    <div class="head">
+      <div class="brand">
+        ${state.companyLogo ? `<img src="${esc(state.companyLogo)}" alt="Logo">` : ''}
+        <div>
+          <h1>${esc(state.companyName || 'Tide ERP')}</h1>
+          <div style="font-size:12px;color:#475569">${esc(state.branch || '')}${state.companyAddress ? ` · ${esc(state.companyAddress)}` : ''}${state.companyPhone ? ` · ${esc(state.companyPhone)}` : ''}</div>
+        </div>
+      </div>
+      <div style="text-align:right">
+        <span class="tag">DELIVERY NOTE / PACKING SLIP</span>
+        <div style="margin-top:6px;font-size:13px"><strong>Ref:</strong> ${esc(order.id)}</div>
+        <div style="font-size:12px;color:#475569">Date: ${dateLabel(d.date || order.date)}</div>
+      </div>
+    </div>
+    <div class="grid">
+      <div class="box">
+        <h3>Deliver To</h3>
+        <div><strong>${esc(order.customer || 'Customer')}</strong></div>
+        ${cust?.phone ? `<div>Phone: ${esc(cust.phone)}</div>` : ''}
+        <div>Address: ${esc(d.address || '—')}</div>
+      </div>
+      <div class="box">
+        <h3>Dispatch Details</h3>
+        <div>Status: <strong>${esc(d.status || 'Pending Dispatch')}</strong></div>
+        <div>Driver / Courier: ${esc(d.driver || '—')}</div>
+        <div>Vehicle / Waybill: ${esc(d.vehicle || '—')}</div>
+      </div>
+    </div>
+    <table>
+      <thead><tr><th style="width:40px">#</th><th>Product &amp; SKU</th><th style="width:130px;text-align:center">Quantity</th><th style="width:90px;text-align:center">Checked</th></tr></thead>
+      <tbody>${rowsHtml}</tbody>
+      <tfoot><tr><td colspan="2" style="text-align:right"><strong>Total units</strong></td><td style="text-align:center"><strong>${totalUnits}</strong></td><td></td></tr></tfoot>
+    </table>
+    <p style="font-size:12px;color:#475569">Please inspect all items upon delivery and report any shortage, damage, or discrepancy immediately.</p>
+    <div class="sigs">
+      <div><strong>Dispatched By</strong><div class="sig-line">Name, Signature &amp; Date</div></div>
+      <div><strong>Received By (Customer)</strong><div class="sig-line">Name, Signature, Stamp &amp; Date</div></div>
+    </div>
+  </body></html>`);
+  popup.document.close();
+  setTimeout(() => { try { popup.focus(); popup.print(); } catch {} }, 250);
+  return true;
+}
+
+function getSupplierAssessment(supplier) {
+  const name = supplier?.name || '';
+  const pos = (state.purchases || []).filter(p => p.supplier === name && p.status !== 'Draft' && p.status !== 'Cancelled');
+  const grns = (state.grns || []).filter(g => g.supplier === name);
+  const returns = (state.purchaseReturns || []).filter(r => pos.some(p => p.id === (r.purchaseId || r.purchaseOrderId)));
+
+  const totalSpend = pos.reduce((s, p) => s + (Number(p.total) || 0), 0);
+  const openPayable = Math.max(
+    Math.max(0, -(Number(supplier?.balance) || 0)),
+    pos.filter(p => p.status === 'Received' || p.status === 'Partially received')
+      .reduce((s, p) => s + Math.max(0, (Number(p.total) || 0) - (Number(p.returned) || 0) - (Number(p.paid) || 0)), 0)
+  );
+
+  let orderedQty = 0;
+  let receivedQty = 0;
+  let damagedCount = 0;
+  for (const p of pos) {
+    if (p.status !== 'Received' && p.status !== 'Partially received') continue;
+    for (const l of (p.lines || [])) {
+      const q = Number(l.qty) || 0;
+      orderedQty += q;
+      const r = Number.isFinite(Number(l.receivedQty)) ? Number(l.receivedQty) : (p.status === 'Received' ? q : 0);
+      receivedQty += Math.min(q, Math.max(0, r));
+    }
+  }
+  for (const g of grns) {
+    for (const l of (g.lines || [])) {
+      if (l.condition === 'Damaged' || l.condition === 'Short') damagedCount++;
+    }
+  }
+  const fulfillmentPct = orderedQty > 0 ? Math.round((receivedQty / orderedQty) * 100) : null;
+  const issueCount = returns.length + damagedCount;
+
+  let rating = 'New';
+  if (pos.length === 0) {
+    rating = 'New';
+  } else if (fulfillmentPct !== null && fulfillmentPct < 80 || issueCount >= 3) {
+    rating = 'Review';
+  } else if (issueCount > 0 || (fulfillmentPct !== null && fulfillmentPct < 95)) {
+    rating = 'Fair';
+  } else if (pos.length >= 2 && (fulfillmentPct === null || fulfillmentPct >= 95) && issueCount === 0) {
+    rating = 'Preferred';
+  } else {
+    rating = 'Reliable';
+  }
+
+  return { orderCount: pos.length, grnCount: grns.length, totalSpend, openPayable, fulfillmentPct, issueCount, rating };
+}
+
+function supplierRatingClass(rating) {
+  if (rating === 'Preferred') return 'rating-excellent';
+  if (rating === 'Reliable') return 'rating-good';
+  if (rating === 'Fair') return 'rating-watch';
+  if (rating === 'Review') return 'rating-risk';
+  return 'rating-new';
+}
+
+function renderWholesaleDashboardPulse() {
+  const customers = (state.customers || []).filter(c => c.status !== 'Inactive');
+  let overdueTotal = 0;
+  let riskCount = 0;
+  for (const c of customers) {
+    const prof = getCustomerCreditProfile(c);
+    overdueTotal += prof.overdueAmount;
+    if (prof.rating === 'High Risk' || prof.rating === 'Watch') riskCount++;
+  }
+  const pendingDispatch = (state.orders || []).filter(o =>
+    o.status !== 'Cancelled' && !(o.source === 'POS' && o.status === 'Draft')
+    && o.delivery?.status && o.delivery.status !== 'Delivered' && o.delivery.status !== 'Customer Pickup'
+  ).length;
+  const openPOs = (state.purchases || []).filter(p => p.status === 'Pending' || p.status === 'Partially received').length;
+  return `
+    <section class="wholesale-pulse-strip" aria-label="Wholesale operations pulse">
+      <button type="button" class="wp-card is-danger" data-page="customers">
+        <small>Overdue Receivables</small>
+        <strong class="font-mono">${money(overdueTotal)}</strong>
+        <span>${riskCount} account${riskCount === 1 ? '' : 's'} on Watch / High Risk</span>
+      </button>
+      <button type="button" class="wp-card is-info" data-page="sales">
+        <small>Pending Dispatches</small>
+        <strong>${pendingDispatch}</strong>
+        <span>Orders awaiting delivery</span>
+      </button>
+      <button type="button" class="wp-card is-warn" data-page="purchases">
+        <small>Open POs / GRNs</small>
+        <strong>${openPOs} open · ${(state.grns || []).length} GRN</strong>
+        <span>Click to record Goods Received</span>
+      </button>
+      <button type="button" class="wp-card is-ok" data-page="suppliers">
+        <small>Supplier Assessment</small>
+        <strong>${(state.suppliers || []).filter(s => s.status !== 'Inactive').length} active</strong>
+        <span>Review fulfillment &amp; ratings</span>
+      </button>
+    </section>
+  `;
+}
+
+function openGrnDialog(purchaseId) {
+  const purchase = (state.purchases || []).find(p => p.id === purchaseId);
+  if (!purchase) { toast('Purchase order not found'); return; }
+  if (purchase.status !== 'Pending' && purchase.status !== 'Partially received') {
+    toast('This purchase order has already been fully received');
+    return;
+  }
+  const lineRows = (purchase.lines || []).map((l, idx) => {
+    const prod = state.products.find(x => x.id === l.productId);
+    const ordered = Number(l.qty) || 0;
+    const prevRec = Number(l.receivedQty) || 0;
+    const rem = Math.max(0, ordered - prevRec);
+    return `
+      <div class="grn-line-row" data-grn-idx="${idx}" data-product-id="${esc(l.productId)}">
+        <div class="grn-line-info">
+          <strong>${esc(prod?.name || l.product || l.productId)}</strong>
+          <small>Ordered: <b>${ordered}</b> · Previously received: <b>${prevRec}</b> · Remaining: <b>${rem}</b> · Cost: ${money(l.unitCost || 0)}</small>
+        </div>
+        <div class="grn-line-inputs">
+          <label><span>Receive now</span><input type="number" step="any" min="0" max="${rem}" class="grn-qty-input" name="grn-qty-${idx}" value="${rem}"></label>
+          <label><span>Batch #</span><input type="text" name="grn-batch-${idx}" value="${esc(l.batchNumber || prod?.batchNumber || '')}" placeholder="Optional"></label>
+          <label><span>Expiry</span><input type="date" name="grn-expiry-${idx}" value="${esc(l.expiryDate || prod?.expiryDate || '')}"></label>
+          <label><span>Condition</span>
+            <select name="grn-cond-${idx}">
+              <option value="Good">Good</option>
+              <option value="Short">Short delivery</option>
+              <option value="Damaged">Damaged</option>
+            </select>
+          </label>
+        </div>
+      </div>
+    `;
+  }).join('');
+
+  const content = `
+    <div class="form-grid" style="margin-bottom:12px">
+      ${inputField('grn-date', 'Received date', '', 'date', true, today())}
+      ${inputField('grn-waybill', 'Supplier Delivery Note / Waybill #', 'e.g. DN-8841', 'text', false, '')}
+      <div class="field full">
+        <label for="grn-notes">Inspection / receiving remarks</label>
+        <input id="grn-notes" name="grn-notes" type="text" placeholder="e.g. All seals intact, verified count">
+      </div>
+    </div>
+    <div class="grn-lines-wrap">${lineRows || '<div class="empty-state">No purchase lines found.</div>'}</div>
+  `;
+  openDialog(
+    'save-grn',
+    `📋 Goods Received Note (GRN) · ${esc(purchase.id)}`,
+    `Verify actual quantities received from ${esc(purchase.supplier)}. Partial quantities keep the PO open as Partially received.`,
+    content,
+    'Confirm GRN & Update Stock'
+  );
+  document.getElementById('modal-content').dataset.recordId = purchase.id;
+}
+
+function printGrnDocument(grnId) {
+  const grn = (state.grns || []).find(g => g.id === grnId);
+  if (!grn) { toast('GRN document not found'); return false; }
+  const rowsHtml = (grn.lines || []).map((l, idx) => `
+    <tr>
+      <td>${idx + 1}</td>
+      <td><strong>${esc(l.productName || l.productId)}</strong>${l.batchNumber ? `<br><small style="color:#64748b">Batch: ${esc(l.batchNumber)}${l.expiryDate ? ` · Exp: ${esc(l.expiryDate)}` : ''}</small>` : ''}</td>
+      <td style="text-align:center">${l.orderedQty}</td>
+      <td style="text-align:center"><strong>${l.receivedQty}</strong></td>
+      <td style="text-align:center">${esc(l.condition || 'Good')}</td>
+      <td style="text-align:right">${money((Number(l.receivedQty) || 0) * (Number(l.unitCost) || 0))}</td>
+    </tr>
+  `).join('');
+  const popup = window.open('', '_blank', 'width=840,height=900');
+  if (!popup) { toast('Please allow pop-ups to print the GRN'); return false; }
+  popup.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>GRN ${esc(grn.id)}</title><style>
+    body{font-family:'IBM Plex Sans',Arial,sans-serif;color:#0f172a;padding:28px;max-width:780px;margin:0 auto}
+    .head{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #0a1e36;padding-bottom:14px;margin-bottom:18px}
+    .brand{display:flex;align-items:center;gap:12px}
+    .brand img{max-height:54px;max-width:140px;object-fit:contain}
+    h1{margin:0;font-size:22px;color:#0a1e36}
+    .tag{display:inline-block;background:#059669;color:#fff;padding:4px 10px;border-radius:6px;font-size:12px;font-weight:700;letter-spacing:.05em}
+    .meta{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:18px;font-size:13px}
+    .box{border:1px solid #cbd8e6;border-radius:8px;padding:10px 12px;background:#f8fafc}
+    table{width:100%;border-collapse:collapse;font-size:13px;margin-bottom:20px}
+    th,td{border:1px solid #cbd8e6;padding:8px 10px;text-align:left}
+    th{background:#0a1e36;color:#fff;font-size:11px;text-transform:uppercase}
+    .sigs{display:grid;grid-template-columns:1fr 1fr;gap:24px;margin-top:34px;font-size:12px}
+    .sig-line{border-top:1px solid #334155;padding-top:6px;margin-top:36px}
+    @media print{body{padding:12px}}
+  </style></head><body>
+    <div class="head">
+      <div class="brand">
+        ${state.companyLogo ? `<img src="${esc(state.companyLogo)}" alt="Logo">` : ''}
+        <div>
+          <h1>${esc(state.companyName || 'Tide ERP')}</h1>
+          <div style="font-size:12px;color:#475569">${esc(state.branch || '')}${state.companyAddress ? ` · ${esc(state.companyAddress)}` : ''}</div>
+        </div>
+      </div>
+      <div style="text-align:right">
+        <span class="tag">GOODS RECEIVED NOTE</span>
+        <div style="margin-top:6px;font-size:13px"><strong>GRN #:</strong> ${esc(grn.id)}</div>
+        <div style="font-size:12px;color:#475569">PO Ref: ${esc(grn.purchaseId)} · Date: ${dateLabel(grn.date)}</div>
+      </div>
+    </div>
+    <div class="meta">
+      <div class="box">
+        <div><strong>Supplier:</strong> ${esc(grn.supplier)}</div>
+        <div><strong>Waybill / DN #:</strong> ${esc(grn.waybill || '—')}</div>
+      </div>
+      <div class="box">
+        <div><strong>Received By:</strong> ${esc(grn.receivedBy || '—')}</div>
+        <div><strong>Remarks:</strong> ${esc(grn.notes || '—')}</div>
+      </div>
+    </div>
+    <table>
+      <thead><tr><th>#</th><th>Product / Batch / Expiry</th><th style="text-align:center">Ordered</th><th style="text-align:center">Received</th><th style="text-align:center">Condition</th><th style="text-align:right">Value</th></tr></thead>
+      <tbody>${rowsHtml}</tbody>
+      <tfoot><tr><td colspan="5" style="text-align:right"><strong>Total Received Value</strong></td><td style="text-align:right"><strong>${money(grn.totalValue || 0)}</strong></td></tr></tfoot>
+    </table>
+    <div class="sigs">
+      <div><strong>Storekeeper / Receiver</strong><div class="sig-line">Name, Signature &amp; Date</div></div>
+      <div><strong>Approved By (Manager)</strong><div class="sig-line">Name, Signature &amp; Date</div></div>
+    </div>
+  </body></html>`);
+  popup.document.close();
+  setTimeout(() => { try { popup.focus(); popup.print(); } catch {} }, 250);
+  return true;
+}
+
 // Customers & Suppliers
 function renderParties(type) {
   const isSupplier = type === 'suppliers';
   const list = isSupplier ? state.suppliers : state.customers;
   const label = isSupplier ? 'Suppliers' : 'Customers';
   const balanceLabel = isSupplier ? 'Total Payables' : 'Total Receivables';
-  const totalBalance = list.reduce((s, item) => s + Math.max(0, isSupplier ? -item.balance : item.balance), 0);
   const partyType = isSupplier ? 'Supplier' : 'Customer';
 
+  let totalBalance = 0;
+  let totalOverdue = 0;
+  let highRiskCount = 0;
+  let preferredSupCount = 0;
+
   const rows = list.map(item => {
-    const balance = Number(item.balance) || 0;
-    const outstanding = isSupplier ? balance < 0 : balance > 0;
-    const overpaid = isSupplier ? balance > 0 : balance < 0;
-    const paymentStatus = outstanding ? 'Outstanding' : overpaid ? 'Overpaid / credit' : 'Settled';
-    const paymentClass = outstanding ? 'pending' : 'paid';
     const canEdit = userHasPermission(isSupplier ? 'suppliers' : 'customers', 'edit');
     const canHistory = userHasPermission(isSupplier ? 'suppliers' : 'customers', 'order-history');
     const canActivate = userHasPermission(isSupplier ? 'suppliers' : 'customers', 'activate');
+
+    if (isSupplier) {
+      const assess = getSupplierAssessment(item);
+      const balance = Number(item.balance) || 0;
+      totalBalance += Math.max(0, assess.openPayable);
+      if (assess.rating === 'Preferred') preferredSupCount++;
+      const outstanding = assess.openPayable > 0;
+      const paymentStatus = outstanding ? 'Outstanding' : balance > 0 ? 'Supplier credit' : 'Settled';
+      const paymentClass = outstanding ? 'pending' : 'paid';
+      return `
+      <tr>
+        <td><strong>${esc(item.name)}</strong><small>${esc(item.id)}${item.terms ? ` · ${esc(item.terms)}` : ''}</small></td>
+        <td>${esc(item.phone || item.contactPerson || '—')}</td>
+        <td>
+          <span class="credit-rating-pill ${supplierRatingClass(assess.rating)}">${esc(assess.rating)}</span>
+          <small style="display:block;margin-top:3px">${assess.orderCount} PO${assess.orderCount === 1 ? '' : 's'}${assess.fulfillmentPct !== null ? ` · ${assess.fulfillmentPct}% fulfilled` : ''}${assess.issueCount > 0 ? ` · ${assess.issueCount} issue${assess.issueCount > 1 ? 's' : ''}` : ''}</small>
+        </td>
+        <td><strong>${money(assess.totalSpend)}</strong></td>
+        <td><strong>${money(assess.openPayable)}</strong></td>
+        <td><span class="status-pill ${paymentClass}">${paymentStatus}</span></td>
+        <td><span class="status-pill ${item.status === 'Inactive' ? 'critical' : 'paid'}">${esc(item.status || 'Active')}</span></td>
+        <td>
+          <details class="order-actions party-actions">
+            <summary aria-label="Actions for ${esc(item.name)}" title="Account actions">⋮</summary>
+            <div class="order-actions-menu party-actions-menu">
+              ${canEdit ? `<button data-action="edit-party" data-party-type="${partyType}" data-party-name="${esc(item.name)}">Edit</button>` : ''}
+              ${canHistory ? `<button data-action="view-party-orders" data-party-type="${partyType}" data-party-name="${esc(item.name)}">Past purchase orders</button>` : ''}
+              <button data-action="record-payment" data-party-type="${partyType}" data-party-name="${esc(item.name)}">Record payment</button>
+              ${canActivate ? `<button data-action="toggle-party" data-party-type="${partyType}" data-party-name="${esc(item.name)}">${item.status === 'Inactive' ? 'Activate' : 'Deactivate'}</button>` : ''}
+              ${isWorkspaceAdministrator() ? `<span class="menu-divider"></span><button class="danger-action" data-action="delete-party" data-party-type="${partyType}" data-party-name="${esc(item.name)}">Delete permanently</button>` : ''}
+            </div>
+          </details>
+        </td>
+      </tr>
+      `;
+    }
+
+    const prof = getCustomerCreditProfile(item);
+    totalBalance += prof.outstanding;
+    totalOverdue += prof.overdueAmount;
+    if (prof.rating === 'High Risk' || prof.rating === 'Watch') highRiskCount++;
+    const outstanding = prof.outstanding > 0;
+    const overpaid = (Number(item.balance) || 0) < 0 && prof.outstanding === 0;
+    const paymentStatus = prof.overdueAmount > 0 ? 'Overdue' : outstanding ? 'Outstanding' : overpaid ? 'Customer credit' : 'Settled';
+    const paymentClass = prof.overdueAmount > 0 ? 'critical' : outstanding ? 'pending' : 'paid';
+    const utilPct = Math.min(100, prof.utilization);
+    const barCls = prof.utilization >= 100 ? 'is-over' : prof.utilization >= 80 ? 'is-warn' : 'is-ok';
+
     return `
     <tr>
-      <td><strong>${esc(item.name)}</strong><small>${esc(item.id)}</small></td>
+      <td><strong>${esc(item.name)}</strong><small>${esc(item.id)}${item.terms ? ` · ${esc(item.terms)}` : ''}</small></td>
       <td>${esc(item.phone || item.contactPerson || '—')}</td>
-      <td>${esc(item.email || '—')}</td>
-      ${isSupplier ? '' : `<td>${Number(item.creditLimit) > 0 ? money(item.creditLimit) : '—'}</td>`}
       <td>
-        <strong>${money(Math.abs(balance))}</strong>
+        <span class="credit-rating-pill ${creditRatingClass(prof.rating)}">${esc(prof.rating)}</span>
+        ${prof.isManual ? '<small style="display:block;margin-top:2px;font-size:10px">Manual</small>' : ''}
+      </td>
+      <td>
+        ${prof.limit > 0 ? `
+          <strong>${money(prof.limit)}</strong>
+          <div class="credit-util-bar" title="${prof.utilization}% of credit limit used"><i class="${barCls}" style="width:${utilPct}%"></i></div>
+          <small>${prof.utilization}% used · Avail ${money(prof.available)}</small>
+        ` : '<span class="muted">No limit</span>'}
+      </td>
+      <td>
+        <strong>${money(prof.outstanding)}</strong>
+        ${prof.overdueAmount > 0 ? `<small class="overdue-mini">⚠ ${money(prof.overdueAmount)} overdue</small>` : ''}
       </td>
       <td><span class="status-pill ${paymentClass}">${paymentStatus}</span></td>
       <td><span class="status-pill ${item.status === 'Inactive' ? 'critical' : 'paid'}">${esc(item.status || 'Active')}</span></td>
@@ -8806,8 +9515,8 @@ function renderParties(type) {
         <details class="order-actions party-actions">
           <summary aria-label="Actions for ${esc(item.name)}" title="Account actions">⋮</summary>
           <div class="order-actions-menu party-actions-menu">
-            ${canEdit ? `<button data-action="edit-party" data-party-type="${partyType}" data-party-name="${esc(item.name)}">Edit</button>` : ''}
-            ${canHistory ? `<button data-action="view-party-orders" data-party-type="${partyType}" data-party-name="${esc(item.name)}">Past ${isSupplier ? 'purchase orders' : 'orders'}</button>` : ''}
+            ${canEdit ? `<button data-action="edit-party" data-party-type="${partyType}" data-party-name="${esc(item.name)}">Edit &amp; Credit Limit</button>` : ''}
+            ${canHistory ? `<button data-action="view-party-orders" data-party-type="${partyType}" data-party-name="${esc(item.name)}">Past orders</button>` : ''}
             <button data-action="record-payment" data-party-type="${partyType}" data-party-name="${esc(item.name)}">Record payment</button>
             ${canActivate ? `<button data-action="toggle-party" data-party-type="${partyType}" data-party-name="${esc(item.name)}">${item.status === 'Inactive' ? 'Activate' : 'Deactivate'}</button>` : ''}
             ${isWorkspaceAdministrator() ? `<span class="menu-divider"></span><button class="danger-action" data-action="delete-party" data-party-type="${partyType}" data-party-name="${esc(item.name)}">Delete permanently</button>` : ''}
@@ -8816,20 +9525,23 @@ function renderParties(type) {
       </td>
     </tr>
     `;
-  }).join('') || emptyRow(isSupplier ? 7 : 8, `No ${label.toLowerCase()} yet`);
+  }).join('') || emptyRow(8, `No ${label.toLowerCase()} yet`);
 
   return `
-    ${heading(label, `Manage ${label.toLowerCase()} and view outstanding ledger balances.`, `
-      <button class="button" data-action="export-parties" data-party-type="${isSupplier ? 'Supplier' : 'Customer'}">↓ Export CSV</button>
-      <button class="button primary" data-action="new-party" data-party-type="${isSupplier ? 'Supplier' : 'Customer'}">＋ Add ${isSupplier ? 'supplier' : 'customer'}</button>
+    ${heading(label, isSupplier ? 'Assess supplier fulfillment, spend, and manage payables.' : 'Manage customers, credit limits, ratings, and overdue debts.', `
+      <button class="button" data-action="export-parties" data-party-type="${partyType}">↓ Export CSV</button>
+      <button class="button primary" data-action="new-party" data-party-type="${partyType}">＋ Add ${isSupplier ? 'supplier' : 'customer'}</button>
     `)}
     <section class="summary-strip">
       <div class="summary-mini"><small>Total ${label}</small><strong>${list.length}</strong></div>
       <div class="summary-mini"><small>${balanceLabel}</small><strong>${money(totalBalance)}</strong></div>
-      <div class="summary-mini"><small>Active accounts</small><strong>${list.filter(i => i.status !== 'Inactive').length}</strong></div>
+      ${isSupplier
+        ? `<div class="summary-mini"><small>Preferred suppliers</small><strong>${preferredSupCount}</strong></div>`
+        : `<div class="summary-mini ${totalOverdue > 0 ? 'summary-warning' : ''}"><small>Overdue debts</small><strong>${money(totalOverdue)}</strong></div>`}
+      <div class="summary-mini"><small>${isSupplier ? 'Active suppliers' : 'Watch / High Risk'}</small><strong>${isSupplier ? list.filter(i => i.status !== 'Inactive').length : highRiskCount}</strong></div>
     </section>
     <section class="table-panel">
-      <div class="table-scroll"><table class="data-table"><thead><tr><th>Account Name</th><th>Phone / Contact</th><th>Email</th>${isSupplier ? '' : '<th>Credit limit</th>'}<th>Balance</th><th>Payment status</th><th>Account status</th><th>Actions</th></tr></thead><tbody>${rows}</tbody></table></div>
+      <div class="table-scroll"><table class="data-table"><thead><tr><th>Account Name</th><th>Phone / Contact</th><th>${isSupplier ? 'Supplier Assessment' : 'Credit Rating'}</th><th>${isSupplier ? 'Total Spend' : 'Credit Limit'}</th><th>${isSupplier ? 'Open Payable' : 'Debt Balance'}</th><th>Payment status</th><th>Status</th><th>Actions</th></tr></thead><tbody>${rows}</tbody></table></div>
     </section>
   `;
 }
@@ -8915,30 +9627,100 @@ function openOwnCredentialsForm() {
 }
 
 // Branches Page
+function openBranchForm(existing = null) {
+  const companyMode = normalizeBusinessMode(state.businessType, false);
+  const currentBranchMode = normalizeBusinessMode(existing?.businessMode, true);
+  const modeOptions = `
+    <div class="field full">
+      <label for="branch-business-mode">Branch Operating Mode (Optional)</label>
+      <select id="branch-business-mode" name="branch-business-mode">
+        <option value="inherit" ${currentBranchMode === 'inherit' ? 'selected' : ''}>Follow Company Setting (${esc(BUSINESS_MODE_META[companyMode].short)}) — Recommended</option>
+        <option value="hybrid" ${currentBranchMode === 'hybrid' ? 'selected' : ''}>Override: Wholesale &amp; Retail (Hybrid)</option>
+        <option value="wholesale" ${currentBranchMode === 'wholesale' ? 'selected' : ''}>Override: Wholesale / Distribution</option>
+        <option value="retail" ${currentBranchMode === 'retail' ? 'selected' : ''}>Override: Retail / Fast Service</option>
+      </select>
+      <small class="field-hint">Leave on "Follow Company Setting" unless this specific branch operates differently (e.g., a wholesale warehouse vs a retail counter).</small>
+    </div>
+  `;
+  const content = `<div class="form-grid">${inputField('branch-name', 'Branch name', 'e.g. Arusha branch', 'text', true, existing?.name || '')}${modeOptions}</div>`;
+  openDialog(
+    existing ? 'edit-branch' : 'new-branch',
+    existing ? `Edit branch · ${esc(existing.name)}` : 'Add branch',
+    existing ? 'Update branch name or optionally customize its operating mode.' : 'Create an independent workspace for another location in the same company.',
+    content,
+    existing ? 'Save branch' : 'Add branch'
+  );
+  if (existing) document.getElementById('modal-content').dataset.recordId = existing.id;
+}
+
 function renderBranches() {
   const admin = isWorkspaceAdministrator();
   const allowed = new Set(accessibleBranches().map(b => b.id));
+  const companyMode = normalizeBusinessMode(state.businessType, false);
   const cards = state.branches.filter(b => b.status !== 'Inactive' && allowed.has(b.id)).map(b => {
     const active = b.id === activeBranch.id;
+    const bMode = normalizeBusinessMode(b.businessMode, true);
+    const modeBadge = bMode === 'inherit'
+      ? `Follows Company (${BUSINESS_MODE_META[companyMode].short})`
+      : `${BUSINESS_MODE_META[bMode].short} (Branch override)`;
     return `
       <article class="branch-card">
         <div class="branch-card-top"><span class="branch-symbol">▦</span><span class="status-pill ${active ? 'paid' : 'pending'}">${active ? 'Current' : 'Active'}</span></div>
         <h2>${esc(b.name)}</h2>
-        <p>${esc(b.id)}</p>
+        <p>${esc(b.id)} · <span class="branch-mode-pill">${esc(modeBadge)}</span></p>
         <div class="branch-actions">
           ${active ? '<button class="button" disabled>Current workspace</button>' : `<button class="button primary" data-action="open-branch" data-id="${esc(b.id)}">Open workspace</button>`}
+          ${admin ? `<button class="button small" data-action="edit-branch" data-id="${esc(b.id)}">✎ Mode / Edit</button>` : ''}
         </div>
       </article>
     `;
   }).join('');
 
+  const transfers = (state.stockTransfers || []).slice(0, 15);
+  const transferRows = transfers.map(tr => {
+    const items = Array.isArray(tr.items) && tr.items.length
+      ? tr.items
+      : [{ productName: tr.productName || tr.productId, qty: tr.qty, unit: tr.unit || '' }];
+    const summary = items.length === 1
+      ? `${items[0].productName} (${items[0].qty} ${items[0].unit || ''})`
+      : `${items.length} products (${items.reduce((s, i) => s + (Number(i.qty) || 0), 0)} total units)`;
+    return `
+      <tr>
+        <td><strong>${esc(tr.id)}</strong></td>
+        <td>${dateLabel(tr.date)}</td>
+        <td>${esc(tr.fromBranchName || tr.fromBranchId)} → <strong>${esc(tr.toBranchName || tr.toBranchId)}</strong></td>
+        <td>${esc(summary)}</td>
+        <td>${esc(tr.user || '—')}</td>
+        <td><button type="button" class="button small" data-action="print-stock-transfer" data-id="${esc(tr.id)}">🖨 Transfer Note</button></td>
+      </tr>
+    `;
+  }).join('') || emptyRow(6, 'No inter-branch stock transfers recorded yet');
+
   return `
-    ${heading('Branches', 'Independent workspaces and isolated records for each location.', `
+    ${heading('Branches', 'Independent workspaces and isolated records for each location in your company.', `
       <button class="button" data-action="new-stock-transfer">⇄ Transfer stock</button>
       ${admin ? '<button class="button primary" data-action="new-branch">＋ Add branch</button>' : ''}
     `)}
-    <div class="inline-note branch-access-note">${userCanManageAllBranches() ? 'You can access all business branch workspaces.' : 'You are restricted to your assigned home branch.'}</div>
+    <div class="inline-note branch-access-note">
+      ${userCanManageAllBranches() ? 'You can access all business branch workspaces and transfer stock between them.' : 'You are restricted to your assigned home branch.'}
+      · Company default mode: <strong>${esc(businessModeLabel(companyMode))}</strong>
+    </div>
     <section class="branch-grid">${cards}</section>
+    <section class="table-panel" style="margin-top:18px">
+      <div class="table-heading">
+        <div>
+          <h2>Inter-Branch Stock Transfers</h2>
+          <p class="panel-subtitle">Stock transferred between branches of ${esc(state.companyName || 'this company')}.</p>
+        </div>
+        <button type="button" class="button small primary" data-action="new-stock-transfer">⇄ New transfer</button>
+      </div>
+      <div class="table-scroll">
+        <table class="data-table">
+          <thead><tr><th>Transfer #</th><th>Date</th><th>Route</th><th>Items</th><th>By</th><th>Document</th></tr></thead>
+          <tbody>${transferRows}</tbody>
+        </table>
+      </div>
+    </section>
   `;
 }
 
@@ -9846,9 +10628,82 @@ function renderPaymentReport() {
   `;
 }
 
+function renderWholesaleReport() {
+  const customers = (state.customers || []).filter(c => c.status !== 'Inactive');
+  const suppliers = (state.suppliers || []).filter(s => s.status !== 'Inactive');
+  const agingTotals = { d0_30: 0, d31_60: 0, d61_90: 0, d90_plus: 0 };
+  const custProfiles = customers.map(c => {
+    const prof = getCustomerCreditProfile(c);
+    agingTotals.d0_30 += prof.aging.d0_30;
+    agingTotals.d31_60 += prof.aging.d31_60;
+    agingTotals.d61_90 += prof.aging.d61_90;
+    agingTotals.d90_plus += prof.aging.d90_plus;
+    return { customer: c, prof };
+  }).sort((a, b) => b.prof.overdueAmount - a.prof.overdueAmount || b.prof.outstanding - a.prof.outstanding);
+
+  const custRows = custProfiles.map(({ customer, prof }) => `
+    <tr>
+      <td><strong>${esc(customer.name)}</strong><small>${esc(customer.terms || 'Due on receipt')}</small></td>
+      <td><span class="credit-rating-pill ${creditRatingClass(prof.rating)}">${esc(prof.rating)}</span></td>
+      <td>${prof.limit > 0 ? money(prof.limit) : '—'}</td>
+      <td><strong>${money(prof.outstanding)}</strong>${prof.limit > 0 ? `<small style="display:block">${prof.utilization}% of limit</small>` : ''}</td>
+      <td>${prof.overdueAmount > 0 ? `<strong style="color:#dc2626">${money(prof.overdueAmount)}</strong><small style="display:block">${prof.maxOverdueDays}d past terms</small>` : '<span class="muted">None</span>'}</td>
+      <td>${prof.outstanding > 0 ? `<button type="button" class="button small" data-action="record-payment" data-party-type="Customer" data-party-name="${esc(customer.name)}">Add payment</button>` : '<span class="status-pill paid">Clear</span>'}</td>
+    </tr>
+  `).join('') || emptyRow(6, 'No customers recorded yet');
+
+  const supRows = suppliers.map(s => {
+    const a = getSupplierAssessment(s);
+    return `
+      <tr>
+        <td><strong>${esc(s.name)}</strong><small>${esc(s.phone || s.email || s.id)}</small></td>
+        <td><span class="credit-rating-pill ${supplierRatingClass(a.rating)}">${esc(a.rating)}</span></td>
+        <td>${a.orderCount} POs · ${a.grnCount} GRNs</td>
+        <td><strong>${money(a.totalSpend)}</strong></td>
+        <td><strong>${money(a.openPayable)}</strong></td>
+        <td>${a.fulfillmentPct !== null ? `<strong>${a.fulfillmentPct}%</strong>` : '<span class="muted">—</span>'}${a.issueCount > 0 ? ` <small style="color:#dc2626">(${a.issueCount} issue${a.issueCount > 1 ? 's' : ''})</small>` : ''}</td>
+      </tr>
+    `;
+  }).join('') || emptyRow(6, 'No suppliers recorded yet');
+
+  const grnRows = (state.grns || []).slice(0, 20).map(g => `
+    <tr>
+      <td><strong>${esc(g.id)}</strong></td>
+      <td>${esc(g.purchaseId)}</td>
+      <td>${esc(g.supplier)}</td>
+      <td>${dateLabel(g.date)}</td>
+      <td>${(g.lines || []).reduce((s, l) => s + (Number(l.receivedQty) || 0), 0)} units</td>
+      <td><strong>${money(g.totalValue || 0)}</strong></td>
+      <td><button type="button" class="button small" data-action="print-grn" data-id="${esc(g.id)}">🖨 Print GRN</button></td>
+    </tr>
+  `).join('') || emptyRow(7, 'No Goods Received Notes recorded yet');
+
+  return `
+    <section class="summary-strip">
+      <div class="summary-mini"><small>0–30 Days Due</small><strong>${money(agingTotals.d0_30)}</strong></div>
+      <div class="summary-mini ${agingTotals.d31_60 > 0 ? 'summary-warning' : ''}"><small>31–60 Days</small><strong>${money(agingTotals.d31_60)}</strong></div>
+      <div class="summary-mini ${agingTotals.d61_90 > 0 ? 'summary-warning' : ''}"><small>61–90 Days</small><strong>${money(agingTotals.d61_90)}</strong></div>
+      <div class="summary-mini ${agingTotals.d90_plus > 0 ? 'summary-warning' : ''}"><small>90+ Days Overdue</small><strong>${money(agingTotals.d90_plus)}</strong></div>
+    </section>
+    <section class="table-panel">
+      <div class="table-heading"><div><h2>Customer Credit &amp; Debt Assessment</h2><p class="panel-subtitle">Automated credit ratings, credit limit usage, and overdue balances.</p></div></div>
+      <div class="table-scroll"><table class="data-table"><thead><tr><th>Customer</th><th>Rating</th><th>Credit Limit</th><th>Outstanding</th><th>Overdue</th><th>Action</th></tr></thead><tbody>${custRows}</tbody></table></div>
+    </section>
+    <section class="table-panel" style="margin-top:16px">
+      <div class="table-heading"><div><h2>Supplier Performance Scorecard</h2><p class="panel-subtitle">Assessment by fulfillment accuracy (GRN), spend, payables, and quality issues.</p></div></div>
+      <div class="table-scroll"><table class="data-table"><thead><tr><th>Supplier</th><th>Rating</th><th>Volume</th><th>Total Spend</th><th>Open Payable</th><th>Fulfillment</th></tr></thead><tbody>${supRows}</tbody></table></div>
+    </section>
+    <section class="table-panel" style="margin-top:16px">
+      <div class="table-heading"><div><h2>Goods Received Notes (GRN) Register</h2><p class="panel-subtitle">Verified stock receipts linked to supplier purchase orders.</p></div></div>
+      <div class="table-scroll"><table class="data-table"><thead><tr><th>GRN #</th><th>PO #</th><th>Supplier</th><th>Date</th><th>Received Qty</th><th>Value</th><th>Document</th></tr></thead><tbody>${grnRows}</tbody></table></div>
+    </section>
+  `;
+}
+
 function renderReports() {
   const tabs = [
     { id: 'overview', icon: '📊', label: 'Financial Overview' },
+    { id: 'wholesale', icon: '🏢', label: 'Credit, Suppliers & GRN' },
     { id: 'product-sales', icon: '📦', label: 'Product Sales Report' },
     { id: 'product-purchases', icon: '🚚', label: 'Product Purchases Report' },
     { id: 'payments', icon: '💳', label: 'Payment Reports' }
@@ -9863,6 +10718,17 @@ function renderReports() {
       `).join('')}
     </div>
   `;
+
+  if (reportActiveTab === 'wholesale') {
+    return `
+      ${heading('Credit, Suppliers & GRN Report', 'Receivables aging, customer credit risk, supplier fulfillment scorecards, and Goods Received Notes.', `
+        <button class="button" data-action="export-parties" data-party-type="Customer">↓ Export Customers CSV</button>
+        <button class="button" data-action="export-parties" data-party-type="Supplier">↓ Export Suppliers CSV</button>
+      `)}
+      ${navHtml}
+      ${renderWholesaleReport()}
+    `;
+  }
 
   if (reportActiveTab === 'product-sales') {
     return `
@@ -9949,6 +10815,30 @@ function renderSettings() {
               <button type="button" class="button small" data-action="remove-company-logo">Remove logo</button>
             </div>
           </div>
+        </div>
+
+        <div class="settings-section">
+          <h2>Business Type &amp; Operating Mode</h2>
+          ${isWorkspaceAdministrator() ? (() => {
+            const curMode = normalizeBusinessMode(state.businessType, false);
+            return `
+              <p class="panel-subtitle" style="margin:0 0 10px">Choose the default mode for your company. Every branch inherits this automatically unless you optionally override a specific branch in <strong>Branches</strong>.</p>
+              <div class="business-mode-grid" role="radiogroup" aria-label="Company business mode">
+                ${['hybrid', 'wholesale', 'retail'].map(key => {
+                  const m = BUSINESS_MODE_META[key];
+                  return `
+                    <label class="business-mode-option${curMode === key ? ' is-selected' : ''}">
+                      <input type="radio" name="setting-business-type" value="${key}" ${curMode === key ? 'checked' : ''}>
+                      <div class="business-mode-copy">
+                        <strong>${esc(m.label)}</strong>
+                        <small>${esc(m.desc)}</small>
+                      </div>
+                    </label>
+                  `;
+                }).join('')}
+              </div>
+            `;
+          })() : `<p class="field-hint">Current company mode: <strong>${esc(businessModeLabel(normalizeBusinessMode(state.businessType, false)))}</strong>. Only an Owner / Administrator can change this setting.</p>`}
         </div>
 
         <div class="settings-section">
@@ -10250,6 +11140,10 @@ function saveCompanySettings(form) {
   state.companyEmail = form.querySelector('[name="company-email"]')?.value.trim() || '';
   state.companyAddress = form.querySelector('[name="company-address"]')?.value.trim() || '';
   state.companyLogo = pendingCompanyLogo || '';
+  const bizTypeField = form.querySelector('[name="setting-business-type"]:checked') || form.querySelector('[name="setting-business-type"]');
+  if (isWorkspaceAdministrator() && bizTypeField) {
+    state.businessType = normalizeBusinessMode(bizTypeField.value, false);
+  }
   const paymentDetailsField = form.querySelector('[name="company-payment-details"]');
   if (isWorkspaceAdministrator() && paymentDetailsField) state.companyPaymentDetails = paymentDetailsField.value.trim();
   state.vatEnabled = form.querySelector('[name="setting-vat-enabled"]')?.checked ?? true;
@@ -10369,6 +11263,27 @@ function render() {
   syncBackButton();
   if (typeof window.TideTableTools?.enhanceAll === 'function') {
     window.TideTableTools.enhanceAll(content);
+  }
+  const effectiveMode = getEffectiveBusinessMode();
+  document.documentElement.dataset.businessMode = effectiveMode;
+  const mobNav = document.getElementById('mobile-bottom-nav');
+  if (mobNav) {
+    const slot2 = mobNav.children[1];
+    if (slot2 && slot2.classList.contains('mob-nav-btn')) {
+      if (effectiveMode === 'wholesale') {
+        slot2.dataset.page = 'customers';
+        const ico = slot2.querySelector('.mob-nav-ico');
+        const lbl = slot2.querySelector('.mob-nav-lbl');
+        if (ico) ico.textContent = '💳';
+        if (lbl) lbl.textContent = 'Customers';
+      } else {
+        slot2.dataset.page = 'pos';
+        const ico = slot2.querySelector('.mob-nav-ico');
+        const lbl = slot2.querySelector('.mob-nav-lbl');
+        if (ico) ico.textContent = '▦';
+        if (lbl) lbl.textContent = 'POS';
+      }
+    }
   }
   document.querySelectorAll('#mobile-bottom-nav .mob-nav-btn[data-page]').forEach(btn => {
     const targetPage = btn.dataset.page;
@@ -10578,7 +11493,7 @@ function openProductForm(product = null) {
 
 function openPartyForm(type, existing = null) {
   const label = type === 'Supplier' ? 'supplier' : 'customer';
-  const fields = `${inputField('party-name', 'Name', '', 'text', true, existing?.name || '')}${inputField('party-phone', 'Phone number', '', 'tel', false, existing?.phone || '')}${inputField('party-email', 'Email address', '', 'email', false, existing?.email || '')}${inputField('party-terms', 'Payment terms', 'e.g. 14 days', 'text', false, existing?.terms || 'Due on receipt')}${type === 'Customer' ? inputField('party-credit-limit', 'Credit limit (TZS)', '0', 'number', false, existing?.creditLimit || 0) : ''}`;
+  const fields = `${inputField('party-name', 'Name', '', 'text', true, existing?.name || '')}${inputField('party-phone', 'Phone number', '', 'tel', false, existing?.phone || '')}${inputField('party-email', 'Email address', '', 'email', false, existing?.email || '')}${inputField('party-terms', 'Payment terms', 'e.g. 14 days', 'text', false, existing?.terms || 'Due on receipt')}${type === 'Customer' ? `${inputField('party-credit-limit', 'Credit limit (TZS) — blocks orders above limit', '0', 'number', false, existing?.creditLimit || 0)}${selectField('party-credit-rating', 'Credit rating', ['Auto (calculated)', 'Excellent', 'Good', 'Watch', 'High Risk'], existing?.creditRatingOverride || 'Auto (calculated)')}` : ''}`;
   openDialog(existing ? 'edit-party' : 'new-party', `${existing ? 'Edit' : 'Add'} ${label}`, `${existing ? 'Update' : 'Create'} a ${label} account for sales and payments.`, `<input type="hidden" name="party-type" value="${type}"><div class="form-grid">${fields}</div>`);
   if (existing) document.getElementById('modal-content').dataset.partyName = existing.name;
 }
@@ -10641,7 +11556,24 @@ function openOrderForm(existing = null) {
   if (!products.length && !existing) { toast('Add an active product to Inventory before creating a sales order'); return; }
   const names = [...new Set([...state.customers.filter(c => c.status !== 'Inactive').map(c => c.name), ...(existing?.customer ? [existing.customer] : [])])];
   const initialMethod = existing?.paymentMethod || existing?.posMethod || 'Cash';
-  const content = `<div class="form-grid">${selectField('order-customer', 'Customer', ['Walk-in customer', ...names], existing?.customer || 'Walk-in customer')}${inputField('order-date', 'Order date', '', 'date', true, existing?.date || today())}${selectField('order-method', 'Payment method', salesPaymentMethods, initialMethod)}</div><div class="transaction-lines" id="order-product-lines"></div>${transactionProductPicker('order')}${transactionPaymentSummary('order')}${renderAttachmentUploader(existing?.attachments || [], 'order')}`;
+  const d = existing?.delivery || {};
+  const shipOpen = getEffectiveBusinessMode() === 'wholesale' || Boolean(d.status || d.driver || d.address || d.vehicle);
+  const shippingSection = `
+    <details class="order-shipping-details"${shipOpen ? ' open' : ''}>
+      <summary>🚚 Shipping &amp; Delivery Details ${d.status ? `· ${esc(d.status)}` : '(Optional)'}</summary>
+      <div class="form-grid" style="margin-top:10px">
+        ${selectField('order-delivery-status', 'Delivery status', ['', 'Pending Dispatch', 'Dispatched / In Transit', 'Delivered', 'Customer Pickup'], d.status || (getEffectiveBusinessMode() === 'wholesale' ? 'Pending Dispatch' : ''))}
+        ${inputField('order-delivery-date', 'Delivery date', '', 'date', false, d.date || '')}
+        ${inputField('order-delivery-driver', 'Driver / Courier', 'e.g. Juma / Bodaboda', 'text', false, d.driver || '')}
+        ${inputField('order-delivery-vehicle', 'Vehicle / Waybill #', 'e.g. T 412 DQX', 'text', false, d.vehicle || '')}
+        <div class="field full">
+          <label for="order-delivery-address">Delivery destination / address</label>
+          <input id="order-delivery-address" name="order-delivery-address" type="text" value="${esc(d.address || '')}" placeholder="e.g. Kariakoo, Shop #14">
+        </div>
+      </div>
+    </details>
+  `;
+  const content = `<div class="form-grid">${selectField('order-customer', 'Customer', ['Walk-in customer', ...names], existing?.customer || 'Walk-in customer')}${inputField('order-date', 'Order date', '', 'date', true, existing?.date || today())}${selectField('order-method', 'Payment method', salesPaymentMethods, initialMethod)}</div><div id="order-credit-banner" class="order-credit-banner" hidden></div><div class="transaction-lines" id="order-product-lines"></div>${transactionProductPicker('order')}${transactionPaymentSummary('order')}${shippingSection}${renderAttachmentUploader(existing?.attachments || [], 'order')}`;
   openDialog(existing ? 'edit-order' : 'new-order', existing ? `${existing.source === 'POS' ? 'Edit POS sale' : 'Edit sales order'}` : 'Create sales order', existing ? `Update ${esc(existing.id)}. Finalized sales update inventory and the customer account.` : 'Choose the customer, order date, and payment method, then search to add products. The order will be saved as a draft.', content, existing ? 'Save changes' : 'Save draft');
   const form = document.getElementById('modal-content');
   if (existing) {
@@ -10653,6 +11585,7 @@ function openOrderForm(existing = null) {
     if (methodEl) methodEl.value = initialMethod;
     seedTransactionLineValues('order', existing.items || [], 'unitPrice');
   }
+  updateOrderCreditBanner();
 }
 
 function openPurchaseForm(existing = null) {
@@ -10888,6 +11821,7 @@ function transactionLineTotals(kind) {
   summary.querySelector('[data-summary-paid]').textContent = money(paid);
   summary.querySelector('[data-summary-balance]').textContent = money(balance);
   summary.querySelector('[data-summary-status]').textContent = total <= 0 || paid >= total ? 'Fully paid' : paid > 0 ? 'Partially paid' : 'Due';
+  if (kind === 'order') updateOrderCreditBanner();
   return { lines, subtotal, discount, additional, total, paid, balance };
 }
 
@@ -11425,7 +12359,11 @@ async function handleDialogSubmit(form) {
     if (editing && !existing) { toast(`${type} account could not be found`); return; }
     if (list.some(p => p.id !== existing?.id && p.name.toLowerCase() === val('party-name').toLowerCase())) { toast('That account already exists'); return; }
     const record = { id: existing?.id || idFor(type === 'Supplier' ? 'SUP' : 'CUS', list), name: val('party-name'), phone: val('party-phone'), email: val('party-email'), terms: val('party-terms') || 'Due on receipt', balance: existing?.balance || 0, status: existing?.status || 'Active' };
-    if (type === 'Customer') record.creditLimit = Math.max(0, Number(val('party-credit-limit')) || 0);
+    if (type === 'Customer') {
+      record.creditLimit = Math.max(0, Number(val('party-credit-limit')) || 0);
+      const rawRating = val('party-credit-rating');
+      record.creditRatingOverride = ['Excellent', 'Good', 'Watch', 'High Risk'].includes(rawRating) ? rawRating : '';
+    }
     if (existing) { const previousName = existing.name; Object.assign(existing, record); if (previousName !== record.name) { if (type === 'Customer') { state.orders.forEach(order => { if (order.customer === previousName) order.customer = record.name; }); state.sales.forEach(sale => { if (sale.customer === previousName) sale.customer = record.name; }); } else state.purchases.forEach(purchase => { if (purchase.supplier === previousName) purchase.supplier = record.name; }); state.entries.forEach(entry => { if (entry.partyType === type && entry.party === previousName) entry.party = record.name; }); } } else list.unshift(record);
     recordActivity(`${type} ${editing ? 'updated' : 'added'}`, val('party-name'), record.id);
     saveState();
@@ -11460,7 +12398,16 @@ async function handleDialogSubmit(form) {
       return;
     }
     const creditCustomer = state.customers.find(item => item.name === customer), creditLimit = Number(creditCustomer?.creditLimit) || 0;
-    if (creditLimit > 0) { const previousDue = editing && order.customer === customer ? Math.max(0, (Number(order.total) || 0) - (Number(order.paid) || 0)) : 0; const newDue = Math.max(0, totals.total - totals.paid), projectedBalance = (Number(creditCustomer.balance) || 0) - previousDue + newDue; if (newDue > previousDue && projectedBalance > creditLimit) { toast(`Credit limit exceeded for ${customer} · available ${money(Math.max(0, creditLimit - (Number(creditCustomer.balance) || 0) + previousDue))}`); return; } }
+    if (creditCustomer && creditLimit > 0) {
+      const prof = getCustomerCreditProfile(creditCustomer, { excludeOrderId: editing ? order.id : '' });
+      const newDue = Math.max(0, totals.total - totals.paid);
+      const projectedBalance = prof.outstanding + newDue;
+      if (newDue > 0 && projectedBalance > creditLimit) {
+        toast(`⛔ Credit limit exceeded for ${customer} · Limit ${money(creditLimit)}, Current debt ${money(prof.outstanding)}, Available ${money(prof.available)}`);
+        updateOrderCreditBanner();
+        return;
+      }
+    }
     const wasInvoicedOrder = editing && ['Final', 'Edited', 'Completed'].includes(order.status);
     const finalized = wasInvoicedOrder;
     const hasReturns = editing && state.returns.some(record => record.saleId === (order.invoiceId || order.id));
@@ -11485,7 +12432,15 @@ async function handleDialogSubmit(form) {
     if (!updated.createdAt) updated.createdAt = nowIso;
     if (!updated.createdBy) { updated.createdBy = actor.name || 'User'; updated.createdById = actor.id || ''; }
     if (editing) { updated.updatedAt = nowIso; updated.updatedBy = actor.name || 'User'; }
-    Object.assign(updated, { customer, date, due: date, subtotal: totals.subtotal, discount: totals.discount, additionalCharges: totals.additional, total: totals.total, paid: totals.paid, paymentMethod: method, items, attachments: structuredClone(currentDraftAttachments) });
+    const dStatus = val('order-delivery-status');
+    const dDate = val('order-delivery-date');
+    const dDriver = val('order-delivery-driver');
+    const dVehicle = val('order-delivery-vehicle');
+    const dAddress = val('order-delivery-address');
+    const deliveryObj = (dStatus || dDate || dDriver || dVehicle || dAddress)
+      ? { status: dStatus || 'Pending Dispatch', date: dDate || date, driver: dDriver, vehicle: dVehicle, address: dAddress, updatedAt: nowIso }
+      : (editing ? (order.delivery || null) : null);
+    Object.assign(updated, { customer, date, due: date, subtotal: totals.subtotal, discount: totals.discount, additionalCharges: totals.additional, total: totals.total, paid: totals.paid, paymentMethod: method, items, delivery: deliveryObj, attachments: structuredClone(currentDraftAttachments) });
     if (wasInvoicedOrder) updated.status = 'Edited';
     if (updated.source === 'POS') updated.posMethod = method;
     const changedProducts = [];
@@ -11656,78 +12611,113 @@ async function handleDialogSubmit(form) {
   }
   if (kind === 'stock-transfer') {
     const destBranchId = val('transfer-dest-branch');
-    const productId = val('transfer-product-id');
-    const qty = Math.floor(Number(val('transfer-qty')) || 0);
     const note = val('transfer-note');
     const destBranch = (state.branches || []).find(b => b.id === destBranchId && b.status !== 'Inactive');
-    if (!destBranch || destBranch.id === activeBranch?.id) { toast('Choose a valid destination branch'); return; }
-    const product = (state.products || []).find(p => p.id === productId);
-    if (!product) { toast('Choose an available product'); return; }
-    if (qty <= 0) { toast('Enter a transfer quantity of at least 1'); return; }
-    if (qty > Number(product.stock || 0)) { toast(`Only ${product.stock} ${product.unit || 'units'} available in ${activeBranch?.name || state.branch}`); return; }
+    if (!destBranch || destBranch.id === activeBranch?.id) { toast('Choose a valid destination branch in your company'); return; }
+
+    const queuedRows = [...document.querySelectorAll('#transfer-lines-host .transfer-line-row')];
+    const requestedLines = queuedRows.length
+      ? queuedRows.map(r => ({ productId: r.dataset.productId, qty: Math.floor(Number(r.querySelector('.transfer-line-qty')?.value) || 0) }))
+      : [{ productId: val('transfer-product-id'), qty: Math.floor(Number(val('transfer-qty')) || 0) }];
+
+    const transferItems = [];
+    for (const req of requestedLines) {
+      const product = (state.products || []).find(p => p.id === req.productId);
+      if (!product) { toast('Choose an available product'); return; }
+      if (req.qty <= 0) { toast(`Enter a valid quantity for ${product.name}`); return; }
+      if (req.qty > Number(product.stock || 0)) { toast(`Only ${product.stock} ${product.unit || 'units'} of ${product.name} available in ${activeBranch?.name || state.branch}`); return; }
+      transferItems.push({ product, qty: req.qty });
+    }
+    if (!transferItems.length) { toast('Add at least one product to transfer'); return; }
 
     const transferId = idFor('TRF', state.stockTransfers || []);
-    const beforeSource = Number(product.stock || 0);
-    const afterSource = Math.max(0, beforeSource - qty);
     const actor = currentWorkspaceUser().name || 'Administrator';
     const transferDate = today();
+    const changedProducts = [];
+    const recordedItems = [];
 
-    product.stock = afterSource;
-    state.stockMovements.unshift({
-      id: idFor('STK', state.stockMovements),
-      productId: product.id,
-      product: product.name,
-      date: transferDate,
-      before: beforeSource,
-      after: afterSource,
-      delta: -qty,
-      reason: `Transfer OUT → ${destBranch.name} (${transferId})${note ? ` · ${note}` : ''}`,
-      user: actor
-    });
-
-    // Cloud sync source branch product and destination branch product
-    syncProductToCloud(product);
-    let destBefore = 0;
-    let destAfter = qty;
-    let cloudRes = null;
-    if (typeof window.TideFirebase?.transferProductToBranch === 'function') {
-      cloudRes = await window.TideFirebase.transferProductToBranch(destBranch.id, product, qty);
-      if (cloudRes?.ok) {
-        destBefore = cloudRes.beforeStock;
-        destAfter = cloudRes.afterStock;
-      }
-    }
-
-    const incomingMove = {
-      id: `STK-IN-${transferId}`,
-      productId: product.id,
-      product: product.name,
-      date: transferDate,
-      before: destBefore,
-      after: destAfter,
-      delta: qty,
-      reason: `Transfer IN ← ${activeBranch?.name || state.branch} (${transferId})${note ? ` · ${note}` : ''}`,
-      user: actor
-    };
-
-    if (typeof appendBranchStockMovement === 'function') {
-      appendBranchStockMovement(destBranch.id, incomingMove).catch(() => {});
-    }
-
-    // Also update local cached branchData for destination branch if present
     if (!state.branchData) state.branchData = {};
-    if (state.branchData[destBranch.id]) {
+
+    const cloudTransferJobs = [];
+
+    for (const { product, qty } of transferItems) {
+      const beforeSource = Number(product.stock || 0);
+      const afterSource = Math.max(0, beforeSource - qty);
+      product.stock = afterSource;
+      changedProducts.push(product);
+
+      state.stockMovements.unshift({
+        id: idFor('STK', state.stockMovements),
+        productId: product.id,
+        product: product.name,
+        date: transferDate,
+        before: beforeSource,
+        after: afterSource,
+        delta: -qty,
+        reason: `Transfer OUT → ${destBranch.name} (${transferId})${note ? ` · ${note}` : ''}`,
+        user: actor
+      });
+
+      if (!state.branchData[destBranch.id]) {
+        state.branchData[destBranch.id] = Object.fromEntries(branchCollections.map(k => [k, k === 'stocktakeDraft' ? null : []]));
+      }
       const cached = state.branchData[destBranch.id];
       cached.products = Array.isArray(cached.products) ? cached.products : [];
       const cachedProd = cached.products.find(p => p.id === product.id);
+      const destBefore = cachedProd ? (Number(cachedProd.stock) || 0) : 0;
+      const destAfter = destBefore + qty;
       if (cachedProd) {
-        cachedProd.stock = cloudRes?.ok ? destAfter : (Number(cachedProd.stock || 0) + qty);
+        cachedProd.stock = destAfter;
       } else {
-        cached.products.unshift({ ...structuredClone(product), stock: cloudRes?.ok ? destAfter : qty });
+        cached.products.unshift({ ...structuredClone(product), stock: destAfter });
       }
+
+      const incomingMove = {
+        id: `STK-IN-${transferId}-${product.id}`,
+        productId: product.id,
+        product: product.name,
+        date: transferDate,
+        before: destBefore,
+        after: destAfter,
+        delta: qty,
+        reason: `Transfer IN ← ${activeBranch?.name || state.branch} (${transferId})${note ? ` · ${note}` : ''}`,
+        user: actor
+      };
       cached.stockMovements = Array.isArray(cached.stockMovements) ? cached.stockMovements : [];
       cached.stockMovements.unshift(incomingMove);
+
+      cloudTransferJobs.push({ product: structuredClone(product), qty, incomingMove });
+
+      recordedItems.push({
+        productId: product.id,
+        productName: product.name,
+        unit: product.unit || 'Piece',
+        qty,
+        unitCost: Number(product.cost) || 0
+      });
     }
+
+    if (changedProducts.length) syncProductsBatchToCloud(changedProducts);
+    if (navigator.onLine && cloudTransferJobs.length) {
+      (async () => {
+        for (const job of cloudTransferJobs) {
+          try {
+            if (typeof window.TideFirebase?.transferProductToBranch === 'function') {
+              const cloudRes = await window.TideFirebase.transferProductToBranch(destBranch.id, job.product, job.qty);
+              if (cloudRes?.ok) {
+                job.incomingMove.before = cloudRes.beforeStock;
+                job.incomingMove.after = cloudRes.afterStock;
+              }
+            }
+            if (typeof appendBranchStockMovement === 'function') {
+              await appendBranchStockMovement(destBranch.id, job.incomingMove);
+            }
+          } catch {}
+        }
+      })();
+    }
+    const totalUnits = recordedItems.reduce((s, i) => s + i.qty, 0);
+    const firstItem = recordedItems[0];
 
     state.stockTransfers = Array.isArray(state.stockTransfers) ? state.stockTransfers : [];
     state.stockTransfers.unshift({
@@ -11738,20 +12728,21 @@ async function handleDialogSubmit(form) {
       fromBranchName: activeBranch?.name || state.branch || 'Main branch',
       toBranchId: destBranch.id,
       toBranchName: destBranch.name,
-      productId: product.id,
-      productName: product.name,
-      unit: product.unit || 'Piece',
-      qty,
-      unitCost: Number(product.cost) || 0,
+      productId: firstItem.productId,
+      productName: recordedItems.length === 1 ? firstItem.productName : `${recordedItems.length} products`,
+      unit: recordedItems.length === 1 ? firstItem.unit : 'units',
+      qty: totalUnits,
+      unitCost: firstItem.unitCost,
+      items: recordedItems,
       note,
       user: actor
     });
 
-    recordActivity('Stock transferred between branches', `${qty} ${product.unit || 'units'} of ${product.name}: ${activeBranch?.name || state.branch} → ${destBranch.name}`, transferId);
+    recordActivity('Stock transferred between branches', `${recordedItems.length} product(s) (${totalUnits} units): ${activeBranch?.name || state.branch} → ${destBranch.name}`, transferId);
     saveState();
     document.getElementById('app-modal')?.close();
     render();
-    toast(`✓ Transferred ${qty} ${product.unit || 'units'} of ${product.name} to ${destBranch.name}`);
+    toast(`✓ Transferred ${recordedItems.length} product${recordedItems.length > 1 ? 's' : ''} (${totalUnits} units) to ${destBranch.name}`);
     return;
   }
   if (kind === 'manual-barcode-scan') {
@@ -12185,12 +13176,152 @@ async function handleDialogSubmit(form) {
     recordActivity('Account profile and credentials updated', user.name, user.id);
     saveState(); document.getElementById('app-modal').close(); render(); toast('Account profile updated'); return;
   }
+  if (kind === 'save-grn') {
+    const purchase = (state.purchases || []).find(p => p.id === form.dataset.recordId);
+    if (!purchase) { toast('Purchase order not found'); return; }
+    const grnDate = val('grn-date') || today();
+    const waybill = val('grn-waybill') || '';
+    const notes = val('grn-notes') || '';
+    const grnId = idFor('GRN', state.grns || []);
+    const actor = currentWorkspaceUser().name || 'User';
+    const receivedLines = [];
+    const changedProducts = [];
+    let totalReceivedValue = 0;
+
+    (purchase.lines || []).forEach((line, idx) => {
+      const ordered = Number(line.qty) || 0;
+      const prevRec = Number(line.receivedQty) || 0;
+      const rem = Math.max(0, ordered - prevRec);
+      const qtyNow = Math.min(rem, Math.max(0, Number(val(`grn-qty-${idx}`)) || 0));
+      if (qtyNow <= 0) return;
+      const batch = val(`grn-batch-${idx}`) || '';
+      const expiry = val(`grn-expiry-${idx}`) || '';
+      const condition = val(`grn-cond-${idx}`) || 'Good';
+      const product = state.products.find(p => p.id === line.productId);
+      const unitCost = Number(line.unitCost) || 0;
+
+      line.receivedQty = prevRec + qtyNow;
+      if (batch) line.batchNumber = batch;
+      if (expiry) line.expiryDate = expiry;
+
+      if (product) {
+        const before = Number(product.stock) || 0;
+        product.stock = before + qtyNow;
+        if (unitCost > 0 && product.stock > 0) {
+          const oldVal = before * (Number(product.cost) || 0);
+          product.cost = Math.round((oldVal + qtyNow * unitCost) / product.stock);
+        }
+        if (batch) product.batchNumber = batch;
+        if (expiry) product.expiryDate = expiry;
+        state.stockMovements.unshift({
+          id: idFor('STK', state.stockMovements),
+          productId: product.id,
+          product: product.name,
+          date: grnDate,
+          before,
+          after: product.stock,
+          delta: qtyNow,
+          reason: `GRN ${grnId} · PO ${purchase.id}${condition !== 'Good' ? ` (${condition})` : ''}`,
+          user: actor
+        });
+        changedProducts.push(product);
+      }
+
+      totalReceivedValue += qtyNow * unitCost;
+      receivedLines.push({
+        productId: line.productId,
+        productName: product?.name || line.product || line.productId,
+        orderedQty: ordered,
+        receivedQty: qtyNow,
+        unitCost,
+        batchNumber: batch,
+        expiryDate: expiry,
+        condition
+      });
+    });
+
+    if (!receivedLines.length) {
+      toast('Enter a received quantity greater than 0 on at least one item');
+      return;
+    }
+
+    const allReceived = (purchase.lines || []).every(l => (Number(l.receivedQty) || 0) >= (Number(l.qty) || 0));
+    purchase.status = allReceived ? 'Received' : 'Partially received';
+    const grnRecord = {
+      id: grnId,
+      purchaseId: purchase.id,
+      supplier: purchase.supplier,
+      date: grnDate,
+      createdAt: new Date().toISOString(),
+      receivedBy: actor,
+      waybill,
+      notes,
+      totalValue: totalReceivedValue,
+      lines: receivedLines
+    };
+    state.grns = Array.isArray(state.grns) ? state.grns : [];
+    state.grns.unshift(grnRecord);
+
+    if (totalReceivedValue > 0) {
+      postAccountEntry({
+        partyType: 'Supplier',
+        party: purchase.supplier,
+        date: grnDate,
+        type: 'Credit',
+        amount: totalReceivedValue,
+        memo: `GRN ${grnId} · ${purchase.id}`,
+        sourceType: 'purchase',
+        sourceId: purchase.id
+      });
+    }
+
+    recordActivity('Goods Received Note (GRN) recorded', `${grnId} · ${purchase.supplier} · ${receivedLines.length} item(s) · ${money(totalReceivedValue)}`, grnId);
+    saveState();
+    if (changedProducts.length) syncProductsBatchToCloud(changedProducts);
+    document.getElementById('app-modal').close();
+    render();
+    toast(`✓ ${grnId} recorded (${purchase.status}) — stock & cost updated`);
+    return;
+  }
+  if (kind === 'update-order-delivery') {
+    const order = (state.orders || []).find(o => o.id === form.dataset.recordId);
+    if (!order) return;
+    order.delivery = {
+      status: val('delivery-status') || 'Pending Dispatch',
+      date: val('delivery-date') || today(),
+      driver: val('delivery-driver') || '',
+      vehicle: val('delivery-vehicle') || '',
+      address: val('delivery-address') || '',
+      updatedAt: new Date().toISOString()
+    };
+    recordActivity('Order delivery updated', `${order.id} · ${order.delivery.status}${order.delivery.driver ? ` · ${order.delivery.driver}` : ''}`, order.id);
+    saveState();
+    document.getElementById('app-modal').close();
+    render();
+    toast(`Delivery updated: ${order.delivery.status}`);
+    return;
+  }
   if (kind === 'new-branch') {
     const name = val('branch-name'); if (!name) { toast('Enter a branch name'); return; }
-    const branch = { id: idFor('BR', state.branches), name, status: 'Active' };
+    const businessMode = normalizeBusinessMode(val('branch-business-mode'), true);
+    const branch = { id: idFor('BR', state.branches), name, status: 'Active', businessMode };
     state.branches.push(branch);
     state.branchData[branch.id] = Object.fromEntries(branchCollections.map(k => [k, k === 'stocktakeDraft' ? null : []]));
     saveState(); document.getElementById('app-modal').close(); render(); toast('Branch added'); return;
+  }
+  if (kind === 'edit-branch') {
+    const branch = (state.branches || []).find(b => b.id === form.dataset.recordId);
+    if (!branch) return;
+    const name = val('branch-name'); if (!name) { toast('Enter a branch name'); return; }
+    branch.name = name;
+    branch.businessMode = normalizeBusinessMode(val('branch-business-mode'), true);
+    if (activeBranch && activeBranch.id === branch.id) {
+      activeBranch.name = name;
+      activeBranch.businessMode = branch.businessMode;
+      state.branch = name;
+    }
+    recordActivity('Branch updated', `${name} · mode: ${branch.businessMode}`, branch.id);
+    saveState(); document.getElementById('app-modal').close(); render(); toast('Branch updated'); return;
   }
   if (kind === 'save-expense') {
     const date = val('expense-date') || today();
@@ -12520,12 +13651,27 @@ function handleAction(button) {
         poMeta.createdBy ? `Added by ${esc(poMeta.createdBy)}` : ''
       ].filter(Boolean).join(' · ');
 
+      const grns = (state.grns || []).filter(g => g.purchaseId === purchase.id);
+      const grnsHtml = grns.length ? `
+        <div class="po-grn-list">
+          <strong>📋 Goods Received Notes (${grns.length})</strong>
+          ${grns.map(g => `
+            <div class="po-grn-item">
+              <span><strong>${esc(g.id)}</strong> · ${dateLabel(g.date)} · ${(g.lines || []).reduce((s, l) => s + (Number(l.receivedQty) || 0), 0)} units (${money(g.totalValue || 0)})${g.waybill ? ` · DN: ${esc(g.waybill)}` : ''}</span>
+              <button type="button" class="button small" data-action="print-grn" data-id="${esc(g.id)}">🖨 Print GRN</button>
+            </div>
+          `).join('')}
+        </div>
+      ` : '';
+      const canReceiveMore = purchase.status === 'Pending' || purchase.status === 'Partially received';
+
       openModal('Purchase order details', poSubtitle,
         `<div class="table-scroll"><table class="data-table"><thead><tr><th>Product</th><th>Qty</th><th>Unit cost</th><th>Selling price</th><th>Total</th></tr></thead><tbody>${lines}</tbody></table></div>
         <div style="display:flex;justify-content:space-between;align-items:center;margin-top:14px;flex-wrap:wrap;gap:8px">
           <p style="margin:0"><strong>Total ${money(purchase.total)} · Paid ${money(purchase.paid || 0)}${due > 0 ? ` · <span style="color:${paymentStatus === 'Partially paid' ? '#d97706' : '#dc2626'}">Due ${money(due)}</span>` : ''} · ${paymentStatus}</strong> · Method: <span class="status-pill status-paid" style="font-size:11px;padding:2px 8px">${esc(purchase.paymentMethod || 'Cash')}</span></p>
-          ${purchase.status === 'Pending' ? `<button class="button small primary" data-action="receive-purchase" data-id="${esc(purchase.id)}">Receive stock</button>` : ''}
+          ${canReceiveMore ? `<button class="button small primary" data-action="receive-purchase" data-id="${esc(purchase.id)}">📋 Record GRN / Receive</button>` : ''}
         </div>
+        ${grnsHtml}
         <div style="margin-top:16px">${attsHTML}</div>`,
         'Close'
       );
@@ -12748,7 +13894,12 @@ function handleAction(button) {
       } else recordActivity('User deleted', `${user.name} · existing records retained`, user.id);
       saveState(); render(); toast(button.dataset.deleteMode === 'erase-all' ? `User ${user.name} and audit trail erased` : `User ${user.name} deleted; existing records were kept`); break;
     }
-    case 'new-branch': openDialog('new-branch', 'Add branch', 'Create an independent workspace for another location.', inputField('branch-name', 'Branch name', 'e.g. Arusha branch', 'text', true)); break;
+    case 'new-branch': openBranchForm(); break;
+    case 'edit-branch': {
+      const br = (state.branches || []).find(b => b.id === id);
+      if (br) openBranchForm(br);
+      break;
+    }
     case 'finalize-order': {
       const order = state.orders.find(o => o.id === id); if (!order || order.status !== 'Draft') break;
       if (finalizeSalesOrder(order)) toast('Order finalized and invoice created');
@@ -12810,16 +13961,28 @@ function handleAction(button) {
         `${dateLabel(order.date)}${ordMeta.timeText ? ` at ${esc(ordMeta.timeText)}` : ''}`,
         ordMeta.createdBy ? `Added by ${esc(ordMeta.createdBy)}` : ''
       ].filter(Boolean).join(' · ');
+      const deliveryBox = order.delivery ? `
+        <div class="order-delivery-box">
+          <div>
+            <strong>🚚 ${esc(order.delivery.status || 'Pending Dispatch')}</strong>
+            <small>${[order.delivery.date ? dateLabel(order.delivery.date) : '', order.delivery.driver ? `Driver: ${esc(order.delivery.driver)}` : '', order.delivery.vehicle ? `Ref: ${esc(order.delivery.vehicle)}` : '', order.delivery.address ? esc(order.delivery.address) : ''].filter(Boolean).join(' · ') || 'No shipping notes'}</small>
+          </div>
+          <button type="button" class="button small" data-action="update-order-delivery" data-id="${esc(order.id)}">✎ Update</button>
+        </div>
+      ` : '';
       openModal('Order details', ordSubtitle,
-        `${issuesBox}
+        `${deliveryBox}${issuesBox}
         <div class="table-scroll"><table class="data-table"><thead><tr><th>Product</th><th>Qty</th><th>Unit price</th><th>Total</th></tr></thead><tbody>${lines}</tbody></table></div>
         <div style="display:flex;justify-content:space-between;align-items:center;margin-top:14px;flex-wrap:wrap;gap:8px">
           <p style="margin:0"><strong>Total ${money(order.total)} · Paid ${money(order.paid || 0)}${orderDue > 0 ? ` · <span style="color:${orderPayStatus === 'Partially paid' ? '#d97706' : '#dc2626'}">Due ${money(orderDue)}</span>` : ''} · ${orderPayStatus}</strong> · Method: <span class="status-pill ${methodPillClass(order)}" style="font-size:11px;padding:2px 8px">${esc(orderPaymentMethodLabel(order))}</span></p>
-          <button class="button small" data-action="manage-delivery-issues" data-id="${esc(order.id)}">⚠️ Highlight / Manage Delivery Mistakes</button>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <button class="button small" data-action="update-order-delivery" data-id="${esc(order.id)}">🚚 Delivery</button>
+            <button class="button small" data-action="manage-delivery-issues" data-id="${esc(order.id)}">⚠️ Delivery Mistakes</button>
+          </div>
         </div>
         <div style="margin-top:16px">${attsHTML}</div>`,
         'Close',
-        `<button type="button" class="button" data-action="print-thermal-receipt" data-id="${esc(order.id)}">🧾 Receipt (${esc(state.receiptWidth || '80mm')})</button>`
+        `<button type="button" class="button" data-action="print-delivery-note" data-id="${esc(order.id)}">📋 Delivery Note</button><button type="button" class="button" data-action="print-thermal-receipt" data-id="${esc(order.id)}">🧾 Receipt (${esc(state.receiptWidth || '80mm')})</button>`
       );
       break;
     }
@@ -12969,33 +14132,12 @@ function handleAction(button) {
       render(); toast(button.dataset.deleteMode === 'keep-history' ? 'Order bundle moved to Trash' : adminOverride ? 'Finalized order and linked records erased' : 'Draft order permanently erased'); break;
     }
     case 'receive-purchase': {
-      const purchase = state.purchases.find(p => p.id === id); if (!purchase || purchase.status !== 'Pending') break;
-      const changedProducts = [];
-      for (const line of purchase.lines || []) {
-        const product = state.products.find(p => p.id === line.productId);
-        if (product) {
-          const before = product.stock;
-          const qty = Number(line.qty) || 0;
-          product.stock += qty;
-          const unitCost = Number(line.unitCost) || 0;
-          if (unitCost > 0 && product.stock > 0) {
-            const oldVal = before * (Number(product.cost) || 0);
-            const newVal = qty * unitCost;
-            product.cost = Math.round((oldVal + newVal) / product.stock);
-          }
-          state.stockMovements.unshift({ id: idFor('STK', state.stockMovements), productId: product.id, product: product.name, date: today(), before, after: product.stock, delta: product.stock - before, reason: `Received ${purchase.id}`, user: currentWorkspaceUser().name });
-          changedProducts.push(product);
-        }
-      }
-      purchase.status = 'Received';
-      const existingCredit = (state.entries || []).find(e => e.sourceType === 'purchase' && e.sourceId === purchase.id && e.type === 'Credit');
-      if (!existingCredit) {
-        postAccountEntry({ partyType: 'Supplier', party: purchase.supplier, date: today(), type: 'Credit', amount: purchase.total, memo: `Received purchase · ${purchase.id}`, sourceType: 'purchase', sourceId: purchase.id });
-      }
-      recordActivity('Purchase order received', `${purchase.supplier} · ${purchase.lines.length} product lines`, purchase.id);
-      saveState();
-      if (changedProducts.length) syncProductsBatchToCloud(changedProducts);
-      render(); toast('Purchase received, stock & cost updated'); break;
+      openGrnDialog(id);
+      break;
+    }
+    case 'print-grn': {
+      printGrnDocument(id);
+      break;
     }
     case 'delete-purchase': {
       const purchase = state.purchases.find(p => p.id === id); if (!purchase) break;
@@ -13470,6 +14612,20 @@ function handleAction(button) {
     }
     case 'open-branch': switchBranch(id); break;
     case 'new-stock-transfer': openStockTransferDialog(); break;
+    case 'add-transfer-line': {
+      const pid = document.getElementById('transfer-product-id')?.value;
+      const qty = Number(document.getElementById('transfer-qty')?.value) || 1;
+      if (pid) addStockTransferLineRow(pid, qty);
+      break;
+    }
+    case 'remove-transfer-line': {
+      button.closest('.transfer-line-row')?.remove();
+      break;
+    }
+    case 'print-stock-transfer': {
+      printStockTransferNote(id);
+      break;
+    }
     case 'open-barcode-scanner': openBarcodeScanner(button.dataset.scanTarget || (page === 'pos' ? 'pos' : 'products')); break;
     case 'toggle-language': {
       const nextLang = window.TideI18n?.toggleLang?.() || 'en';
@@ -13486,6 +14642,8 @@ function handleAction(button) {
       if (order) printThermalReceipt(order);
       break;
     }
+    case 'update-order-delivery': openOrderDeliveryDialog(id); break;
+    case 'print-delivery-note': printDeliveryNote(id); break;
     case 'print-order-invoice': {
       const order = state.orders.find(o => o.id === id) || state.sales.find(s => s.id === id);
       if (order) printOrderInvoice(order);
@@ -14600,6 +15758,9 @@ document.addEventListener('change', event => {
   }
   if (event.target.id === 'pos-customer') posCustomer = event.target.value;
   if (event.target.id === 'pos-method') posMethod = event.target.value;
+  if (event.target.id === 'order-customer') {
+    updateOrderCreditBanner();
+  }
   if (event.target.id === 'order-method') {
     const chosenMethod = event.target.value || '';
     if (chosenMethod.toLowerCase().includes('credit')) {

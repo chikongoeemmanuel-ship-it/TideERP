@@ -163,7 +163,7 @@ function sanitizeState(restored, initialState) {
   const clean = { ...structuredClone(initialState), ...restored };
   const arrayKeys = [
     'products', 'customers', 'suppliers', 'orders', 'sales',
-    'returns', 'purchaseReturns', 'purchases', 'expenses', 'entries', 'queue',
+    'returns', 'purchaseReturns', 'purchases', 'grns', 'expenses', 'entries', 'queue',
     'stockMovements', 'stocktakes', 'stockTransfers', 'notices', 'users', 'productCategories', 'measurementUnits',
     'productPackages', 'trashBin', 'activityLog', 'branches'
   ];
@@ -182,6 +182,9 @@ function sanitizeState(restored, initialState) {
   }
   if (!clean.companyName || !String(clean.companyName).trim()) {
     clean.companyName = 'My Company';
+  }
+  if (!['retail', 'wholesale', 'hybrid'].includes(clean.businessType)) {
+    clean.businessType = 'hybrid';
   }
   if (!clean.currency) clean.currency = 'TZS';
   if (typeof clean.vatEnabled !== 'boolean') clean.vatEnabled = true;
@@ -241,7 +244,7 @@ const CLIENT_SESSION_ID = 'sess_' + Math.random().toString(36).slice(2, 10) + '_
 // on one device never hijacks another device's active branch!
 const SHARED_MODULE_DEFS = {
   core: [
-    'version', 'companyName', 'companyAddress', 'companyPhone', 'companyEmail',
+    'version', 'companyName', 'businessType', 'companyAddress', 'companyPhone', 'companyEmail',
     'companyPaymentDetails', 'companyAdminId', 'currency', 'vatEnabled', 'vatRate',
     'receiptWidth', 'branches', 'users', 'productCategories', 'measurementUnits', 'productPackages',
     'notificationSettings', 'autoLockMinutes', 'themeColors', 'notificationSound'
@@ -257,7 +260,7 @@ const SHARED_MODULE_DEFS = {
 const BRANCH_MODULE_DEFS = {
   parties: ['customers', 'suppliers'],
   sales: ['orders', 'sales', 'returns'],
-  purchases: ['purchases', 'purchaseReturns'],
+  purchases: ['purchases', 'purchaseReturns', 'grns'],
   expenses: ['expenses'],
   accounting: ['entries'],
   inventory_logs: ['stockMovements', 'stocktakes', 'stocktakeDraft'],

@@ -17422,3 +17422,447 @@ tr.row-revoked td strong {
     color: var(--muted, #64748b);
   }
 }
+
+/* =========================================================================
+   BUSINESS MODES, CREDIT RATINGS, SHIPPING, GRN, SUPPLIER SCORECARD & TRANSFERS (v240)
+   ========================================================================= */
+.hub-mode-tag {
+  color: var(--brand-secondary, #ff6a00);
+  text-transform: uppercase;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+}
+
+.branch-mode-pill {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--brand-secondary, #ff6a00);
+}
+
+.business-mode-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+}
+
+.business-mode-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1.5px solid var(--line, #cbd8e6);
+  background: var(--bg-subtle, #f8fafc);
+  cursor: pointer;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.business-mode-option:has(input:checked),
+.business-mode-option.is-selected {
+  border-color: var(--brand-secondary, #ff6a00);
+  box-shadow: 0 0 0 2px var(--brand-secondary-soft, rgba(255, 106, 0, 0.16));
+}
+
+:root[data-theme="dark"] .business-mode-option {
+  background: #1d272d;
+  border-color: #32444f;
+}
+
+.business-mode-option input[type="radio"] {
+  margin-top: 3px;
+  accent-color: var(--brand-secondary, #ff6a00);
+}
+
+.business-mode-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.business-mode-copy strong {
+  font-size: 13px;
+  color: var(--ink, #0a1e36);
+}
+
+.business-mode-copy small {
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--muted, #526a75);
+}
+
+/* Credit & Supplier Word Rating Pills */
+.credit-rating-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2.5px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+.credit-rating-pill.rating-excellent { background: rgba(16, 185, 129, 0.15); color: #047857; }
+.credit-rating-pill.rating-good { background: rgba(8, 127, 157, 0.14); color: #0e7490; }
+.credit-rating-pill.rating-watch { background: rgba(245, 158, 11, 0.18); color: #b45309; }
+.credit-rating-pill.rating-risk { background: rgba(239, 68, 68, 0.16); color: #b91c1c; }
+.credit-rating-pill.rating-new { background: rgba(100, 116, 139, 0.14); color: #475569; }
+
+:root[data-theme="dark"] .credit-rating-pill.rating-excellent { color: #6ee7b7; }
+:root[data-theme="dark"] .credit-rating-pill.rating-good { color: #67e8f9; }
+:root[data-theme="dark"] .credit-rating-pill.rating-watch { color: #fcd34d; }
+:root[data-theme="dark"] .credit-rating-pill.rating-risk { color: #fca5a5; }
+:root[data-theme="dark"] .credit-rating-pill.rating-new { color: #cbd5e1; }
+
+.credit-util-bar {
+  width: 100%;
+  max-width: 120px;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(100, 116, 139, 0.2);
+  overflow: hidden;
+  margin: 4px 0 2px;
+}
+
+.credit-util-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+}
+
+.credit-util-bar i.is-ok { background: #10b981; }
+.credit-util-bar i.is-warn { background: #f59e0b; }
+.credit-util-bar i.is-over { background: #ef4444; }
+
+.overdue-mini {
+  display: block;
+  margin-top: 2px;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #dc2626;
+}
+
+:root[data-theme="dark"] .overdue-mini { color: #f87171; }
+
+/* Live Credit Limit Banner inside Sales Order Form */
+.order-credit-banner {
+  margin: 10px 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line, #cbd8e6);
+  background: var(--bg-subtle, #f8fafc);
+  font-size: 12px;
+}
+
+.order-credit-banner[hidden] {
+  display: none !important;
+}
+
+.order-credit-banner.is-warn {
+  background: rgba(245, 158, 11, 0.1);
+  border-color: rgba(245, 158, 11, 0.45);
+}
+
+.order-credit-banner.is-blocked {
+  background: rgba(239, 68, 68, 0.11);
+  border-color: rgba(239, 68, 68, 0.55);
+}
+
+.ocb-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ocb-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 5px;
+  font-size: 11.5px;
+  color: var(--muted, #475569);
+}
+
+.ocb-block-msg {
+  margin-top: 7px;
+  padding-top: 7px;
+  border-top: 1px dashed rgba(220, 38, 38, 0.35);
+  color: #b91c1c;
+  font-weight: 700;
+}
+
+:root[data-theme="dark"] .ocb-block-msg { color: #fca5a5; }
+
+/* Shipping & Delivery Section */
+.order-shipping-details {
+  margin: 12px 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line, #cbd8e6);
+  background: var(--bg-subtle, #f8fafc);
+}
+
+.order-shipping-details summary {
+  cursor: pointer;
+  font-weight: 700;
+  font-size: 12.5px;
+  color: var(--ink, #0a1e36);
+}
+
+:root[data-theme="dark"] .order-shipping-details {
+  background: #1d272d;
+  border-color: #32444f;
+}
+
+.order-delivery-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  border-radius: 10px;
+  background: rgba(8, 127, 157, 0.09);
+  border: 1px solid rgba(8, 127, 157, 0.28);
+}
+
+.order-delivery-box strong {
+  display: block;
+  font-size: 13px;
+}
+
+.order-delivery-box small {
+  display: block;
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--muted, #475569);
+}
+
+.order-delivery-pill,
+.mob-sc-ship-pill {
+  background: rgba(8, 127, 157, 0.13) !important;
+  color: #0e7490 !important;
+}
+
+:root[data-theme="dark"] .order-delivery-pill,
+:root[data-theme="dark"] .mob-sc-ship-pill {
+  color: #67e8f9 !important;
+}
+
+/* Wholesale Dashboard Pulse Strip */
+.wholesale-pulse-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0 0 16px;
+}
+
+.wp-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--line, #cbd8e6);
+  border-left: 4px solid var(--brand-primary, #0a1e36);
+  background: var(--white, #ffffff);
+  color: var(--ink, #0a1e36);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wp-card.is-danger { border-left-color: #ef4444; }
+.wp-card.is-info { border-left-color: #087f9d; }
+.wp-card.is-warn { border-left-color: #f59e0b; }
+.wp-card.is-ok { border-left-color: #10b981; }
+
+.wp-card small { font-size: 10.5px; font-weight: 700; text-transform: uppercase; color: var(--muted, #64748b); }
+.wp-card strong { font-size: 16px; font-weight: 800; }
+.wp-card span { font-size: 11px; color: var(--muted, #526a75); }
+
+:root[data-theme="dark"] .wp-card {
+  background: #1b252b;
+  border-color: #2f404a;
+  color: #edf5f8;
+}
+
+/* GRN Modal Lines & PO GRN History */
+.grn-lines-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 46vh;
+  overflow-y: auto;
+}
+
+.grn-line-row {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line, #cbd8e6);
+  background: var(--bg-subtle, #f8fafc);
+}
+
+:root[data-theme="dark"] .grn-line-row {
+  background: #1d272d;
+  border-color: #32444f;
+}
+
+.grn-line-info strong { display: block; font-size: 13px; }
+.grn-line-info small { display: block; margin-top: 2px; font-size: 11px; color: var(--muted, #526a75); }
+
+.grn-line-inputs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.grn-line-inputs label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--muted, #526a75);
+}
+
+.grn-line-inputs input,
+.grn-line-inputs select {
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--line, #cbd8e6);
+  background: var(--white, #ffffff);
+  color: var(--ink, #0a1e36);
+  box-sizing: border-box;
+}
+
+:root[data-theme="dark"] .grn-line-inputs input,
+:root[data-theme="dark"] .grn-line-inputs select {
+  background: #141c21;
+  border-color: #344752;
+  color: #e6f0f4;
+}
+
+.po-grn-list {
+  margin-top: 14px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(16, 185, 129, 0.08);
+  border: 1px solid rgba(16, 185, 129, 0.28);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.po-grn-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+}
+
+/* Multi-Product Branch Transfer Picker */
+.transfer-picker-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.transfer-picker-row select {
+  flex: 1;
+  min-width: 0;
+}
+
+.transfer-lines-host {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 9px;
+  border: 1px dashed var(--line, #cbd8e6);
+  background: var(--bg-subtle, #f8fafc);
+}
+
+:root[data-theme="dark"] .transfer-lines-host {
+  background: #1d272d;
+  border-color: #32444f;
+}
+
+.transfer-lines-empty {
+  font-size: 11.5px;
+  color: var(--muted, #64748b);
+  text-align: center;
+  padding: 6px;
+}
+
+.transfer-line-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: var(--white, #ffffff);
+  border: 1px solid var(--line, #dbe4ee);
+}
+
+:root[data-theme="dark"] .transfer-line-row {
+  background: #141c21;
+  border-color: #344752;
+}
+
+.transfer-line-copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.transfer-line-copy strong {
+  display: block;
+  font-size: 12.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.transfer-line-copy small {
+  display: block;
+  font-size: 10.5px;
+  color: var(--muted, #526a75);
+}
+
+.transfer-line-ctrl {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.transfer-line-qty {
+  width: 72px;
+  text-align: center;
+  padding: 5px 6px;
+  border-radius: 7px;
+  border: 1px solid var(--line, #cbd8e6);
+}
+
+@media (max-width: 760px) {
+  .wholesale-pulse-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .grn-line-inputs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .transfer-picker-row {
+    flex-wrap: wrap;
+  }
+}
