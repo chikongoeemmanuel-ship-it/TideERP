@@ -1136,11 +1136,51 @@ function createBlankWorkspaceState({ companyName, branchName = 'Main branch', cu
   };
 }
 
+let activePlatformControl = { status: 'Active', maxBranches: 0, planTier: 'Standard', suspensionReason: '' };
+
+function applyPlatformAccountControl(ctrl) {
+  if (!ctrl || typeof ctrl !== 'object') return;
+  activePlatformControl = {
+    status: ctrl.status === 'Suspended' ? 'Suspended' : 'Active',
+    maxBranches: Math.max(0, Number(ctrl.maxBranches) || 0),
+    planTier: ctrl.planTier || 'Standard',
+    suspensionReason: String(ctrl.suspensionReason || '').trim()
+  };
+  let overlay = document.getElementById('platform-suspended-overlay');
+  if (activePlatformControl.status === 'Suspended' && state?.currentUserId) {
+    if (!overlay) {
+      overlay = document.createElement('div');
+      overlay.id = 'platform-suspended-overlay';
+      overlay.style.cssText = 'position:fixed;inset:0;z-index:9999;background:rgba(10,30,54,0.92);backdrop-filter:blur(8px);display:grid;place-items:center;padding:20px;';
+      document.body.append(overlay);
+    }
+    overlay.innerHTML = `
+      <div style="max-width:440px;width:100%;background:#ffffff;color:#0a1e36;border-radius:16px;padding:28px 24px;text-align:center;box-shadow:0 24px 60px rgba(0,0,0,0.45)">
+        <div style="font-size:38px;margin-bottom:8px">⏸️</div>
+        <h2 style="margin:0 0 8px;font-size:20px;font-weight:800">Workspace Suspended</h2>
+        <p style="margin:0 0 10px;font-size:13.5px;color:#475569;line-height:1.5">Access to <strong>${esc(state.companyName || 'this workspace')}</strong> has been temporarily paused by the Tide ERP Platform Administrator.</p>
+        ${activePlatformControl.suspensionReason ? `<div style="margin:12px 0;padding:10px 12px;border-radius:10px;background:#fef2f2;border:1px solid #fecaca;color:#991b1b;font-size:12.5px;font-weight:600">${esc(activePlatformControl.suspensionReason)}</div>` : ''}
+        <p style="margin:0 0 16px;font-size:12px;color:#64748b">Your company records remain safely stored and private. Contact your platform administrator to reactivate.</p>
+        <button type="button" class="button primary" data-action="logout" style="width:100%;justify-content:center">Sign out / Switch workspace</button>
+      </div>
+    `;
+  } else if (overlay) {
+    overlay.remove();
+  }
+}
+
 function attachActiveWorkspaceStreams() {
   const wsId = typeof getActiveWorkspaceId === 'function' ? getActiveWorkspaceId() : 'ws_primary';
   const branchId = activeBranch?.id || (typeof getActiveBranchId === 'function' ? getActiveBranchId(wsId) : 'BR-MAIN');
   const isPrimaryMainBranch = wsId === 'ws_primary' && branchId === 'BR-MAIN';
   const seedKey = isPrimaryMainBranch ? 'tide_products_seeded_v2' : `tide_products_seeded_${wsId}_${branchId}`;
+
+  if (typeof syncPlatformRegistryMetadata === 'function') {
+    syncPlatformRegistryMetadata(state, wsId).catch(() => {});
+  }
+  if (typeof subscribePlatformAccountControls === 'function') {
+    subscribePlatformAccountControls(wsId, applyPlatformAccountControl);
+  }
 
   if (typeof initCloudSync === 'function') {
     initCloudSync('tideerp_global_workspace', handleRemoteCloudSync);
@@ -1351,6 +1391,9 @@ async function handleRegister(form) {
     if (typeof registerAccountInDirectory === 'function') {
       await registerAccountInDirectory(adminUser, newWorkspaceId, companyName);
     }
+    if (typeof syncPlatformRegistryMetadata === 'function') {
+      syncPlatformRegistryMetadata(state, newWorkspaceId, { isNewRegistration: true }).catch(() => {});
+    }
     attachActiveWorkspaceStreams();
     if (typeof pushStateToCloud === 'function') {
       await pushStateToCloud(state, true, true);
@@ -1499,6 +1542,7 @@ async function handleLogin(form) {
 }
 
 function logout() {
+  document.getElementById('platform-suspended-overlay')?.remove();
   stopAutoLockWatcher();
   clearScreenLock();
   clearLiveNotifications();
@@ -11203,6 +11247,9 @@ function saveCompanySettings(form) {
     };
   }
   saveState();
+  if (typeof syncPlatformRegistryMetadata === 'function') {
+    syncPlatformRegistryMetadata(state, typeof getActiveWorkspaceId === 'function' ? getActiveWorkspaceId() : 'ws_primary').catch(() => {});
+  }
   refreshCompanyLogo();
   render();
   toast('Company settings, colors, and notification preferences saved');
@@ -13302,12 +13349,22 @@ async function handleDialogSubmit(form) {
     return;
   }
   if (kind === 'new-branch') {
+    const activeCount = (state.branches || []).filter(b => b && b.status !== 'Inactive').length;
+    const maxB = Math.max(0, Number(activePlatformControl?.maxBranches) || 0);
+    if (maxB > 0 && activeCount >= maxB) {
+      toast(`Branch limit reached (${maxB} max for your plan). Contact Tide ERP support to add more branches.`);
+      return;
+    }
     const name = val('branch-name'); if (!name) { toast('Enter a branch name'); return; }
     const businessMode = normalizeBusinessMode(val('branch-business-mode'), true);
     const branch = { id: idFor('BR', state.branches), name, status: 'Active', businessMode };
     state.branches.push(branch);
     state.branchData[branch.id] = Object.fromEntries(branchCollections.map(k => [k, k === 'stocktakeDraft' ? null : []]));
-    saveState(); document.getElementById('app-modal').close(); render(); toast('Branch added'); return;
+    saveState();
+    if (typeof syncPlatformRegistryMetadata === 'function') {
+      syncPlatformRegistryMetadata(state, typeof getActiveWorkspaceId === 'function' ? getActiveWorkspaceId() : 'ws_primary').catch(() => {});
+    }
+    document.getElementById('app-modal').close(); render(); toast('Branch added'); return;
   }
   if (kind === 'edit-branch') {
     const branch = (state.branches || []).find(b => b.id === form.dataset.recordId);
@@ -13321,7 +13378,11 @@ async function handleDialogSubmit(form) {
       state.branch = name;
     }
     recordActivity('Branch updated', `${name} · mode: ${branch.businessMode}`, branch.id);
-    saveState(); document.getElementById('app-modal').close(); render(); toast('Branch updated'); return;
+    saveState();
+    if (typeof syncPlatformRegistryMetadata === 'function') {
+      syncPlatformRegistryMetadata(state, typeof getActiveWorkspaceId === 'function' ? getActiveWorkspaceId() : 'ws_primary').catch(() => {});
+    }
+    document.getElementById('app-modal').close(); render(); toast('Branch updated'); return;
   }
   if (kind === 'save-expense') {
     const date = val('expense-date') || today();

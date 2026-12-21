@@ -1,0 +1,541 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0a1e36">
+  <title>Tide ERP — Platform Control Center</title>
+  <link rel="icon" type="image/svg+xml" href="tide.svg">
+  <style>
+    :root {
+      --bg: #f4f7fa;
+      --surface: #ffffff;
+      --subtle: #f8fafc;
+      --ink: #0a1e36;
+      --muted: #526a75;
+      --line: #dbe4ee;
+      --primary: #0a1e36;
+      --accent: #ff6a00;
+      --accent-dark: #e55b00;
+      --ok: #059669;
+      --ok-soft: rgba(16, 185, 129, 0.14);
+      --danger: #dc2626;
+      --danger-soft: rgba(239, 68, 68, 0.14);
+      --info: #087f9d;
+      --info-soft: rgba(8, 127, 157, 0.13);
+    }
+
+    :root[data-theme="dark"] {
+      --bg: #0f161b;
+      --surface: #182228;
+      --subtle: #1e2a31;
+      --ink: #eef5f8;
+      --muted: #93aab5;
+      --line: #2d3e48;
+      --primary: #142a44;
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100dvh;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'IBM Plex Sans', sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+    }
+
+    /* Gate */
+    .gate {
+      min-height: 100dvh;
+      display: grid;
+      place-items: center;
+      padding: 20px;
+      background: radial-gradient(circle at top left, #123154, #071526 70%);
+    }
+    .gate[hidden] { display: none !important; }
+    .gate-card {
+      width: 100%;
+      max-width: 430px;
+      background: var(--surface);
+      color: var(--ink);
+      border-radius: 18px;
+      padding: 28px 24px;
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
+      border: 1px solid var(--line);
+    }
+    .brand-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .brand-mark {
+      width: 34px;
+      height: 34px;
+      border-radius: 9px;
+      background: linear-gradient(135deg, #0a1e36, #163863);
+      border: 2px solid var(--accent);
+      color: #fff;
+      font-weight: 900;
+      font-size: 20px;
+      display: grid;
+      place-items: center;
+    }
+    .brand-row strong { font-size: 18px; letter-spacing: -0.02em; }
+    .brand-row small { display: block; font-size: 11px; color: var(--muted); font-weight: 600; }
+    .gate-card h1 { margin: 0 0 6px; font-size: 20px; font-weight: 800; }
+    .gate-card p { margin: 0 0 16px; font-size: 13px; color: var(--muted); line-height: 1.5; }
+    .privacy-pill {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: var(--ok-soft);
+      color: var(--ok);
+      font-size: 12px;
+      font-weight: 600;
+      line-height: 1.45;
+      margin-bottom: 16px;
+    }
+    .field { display: flex; flex-direction: column; gap: 5px; margin-bottom: 12px; }
+    .field label { font-size: 12px; font-weight: 700; color: var(--muted); }
+    .field input, .field select, .field textarea {
+      width: 100%;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--line);
+      background: var(--subtle);
+      color: var(--ink);
+      font: 500 14px inherit;
+    }
+    .field input:focus, .field select:focus, .field textarea:focus {
+      outline: 2px solid var(--accent);
+      border-color: transparent;
+    }
+    .err-msg {
+      padding: 9px 11px;
+      border-radius: 9px;
+      background: var(--danger-soft);
+      color: var(--danger);
+      font-size: 12.5px;
+      font-weight: 700;
+      margin-bottom: 12px;
+    }
+    .err-msg[hidden] { display: none; }
+
+    /* Buttons */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 9px 14px;
+      border-radius: 10px;
+      border: 1px solid var(--line);
+      background: var(--surface);
+      color: var(--ink);
+      font: 700 13px inherit;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: transform 0.1s ease, filter 0.14s ease;
+    }
+    .btn:hover { filter: brightness(0.97); }
+    .btn:active { transform: scale(0.98); }
+    .btn.primary { background: linear-gradient(135deg, var(--accent), var(--accent-dark)); border-color: var(--accent-dark); color: #fff; }
+    .btn.danger { background: var(--danger-soft); border-color: rgba(220, 38, 38, 0.35); color: var(--danger); }
+    .btn.ok { background: var(--ok-soft); border-color: rgba(5, 150, 105, 0.35); color: var(--ok); }
+    .btn.sm { padding: 6px 10px; font-size: 11.5px; border-radius: 8px; }
+    .btn.full { width: 100%; padding: 11px 16px; }
+
+    /* Shell */
+    .shell[hidden] { display: none !important; }
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 30;
+      background: #0a1e36;
+      color: #ffffff;
+      border-bottom: 2px solid var(--accent);
+      padding: 12px 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .topbar-left { display: flex; align-items: center; gap: 10px; }
+    .topbar-left strong { font-size: 16px; }
+    .topbar-badge {
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: rgba(16, 185, 129, 0.2);
+      border: 1px solid rgba(52, 211, 153, 0.4);
+      color: #6ee7b7;
+      font-size: 11px;
+      font-weight: 700;
+    }
+    .topbar-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .topbar .btn {
+      background: rgba(255, 255, 255, 0.1);
+      border-color: rgba(255, 255, 255, 0.22);
+      color: #ffffff;
+    }
+
+    .wrap {
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 18px 16px 44px;
+    }
+
+    .privacy-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      padding: 12px 14px;
+      border-radius: 12px;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-left: 4px solid var(--ok);
+      margin-bottom: 16px;
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+    .privacy-banner strong { color: var(--ink); }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+    .kpi {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 14px;
+    }
+    .kpi small {
+      display: block;
+      font-size: 10.5px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+    }
+    .kpi strong {
+      display: block;
+      margin-top: 4px;
+      font-size: 24px;
+      font-weight: 900;
+      color: var(--ink);
+    }
+    .kpi.is-ok strong { color: var(--ok); }
+    .kpi.is-danger strong { color: var(--danger); }
+
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      overflow: hidden;
+    }
+    .toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--line);
+    }
+    .toolbar-filters {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      flex: 1;
+      min-width: 240px;
+    }
+    .toolbar-filters input {
+      flex: 1;
+      min-width: 180px;
+      padding: 8px 12px;
+      border-radius: 9px;
+      border: 1px solid var(--line);
+      background: var(--subtle);
+      color: var(--ink);
+      font: 500 13px inherit;
+    }
+    .toolbar-filters select {
+      padding: 8px 10px;
+      border-radius: 9px;
+      border: 1px solid var(--line);
+      background: var(--subtle);
+      color: var(--ink);
+      font: 600 12.5px inherit;
+    }
+    .toolbar-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+
+    .table-scroll { width: 100%; overflow-x: auto; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+    th, td {
+      padding: 11px 12px;
+      text-align: left;
+      border-bottom: 1px solid var(--line);
+      vertical-align: middle;
+    }
+    th {
+      background: var(--subtle);
+      font-size: 10.5px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    .ws-id {
+      display: block;
+      font-family: monospace;
+      font-size: 11px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 2.5px 9px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 800;
+      white-space: nowrap;
+    }
+    .pill.active { background: var(--ok-soft); color: var(--ok); }
+    .pill.suspended { background: var(--danger-soft); color: var(--danger); }
+    .pill.mode { background: var(--info-soft); color: var(--info); text-transform: capitalize; }
+    .pill.plan { background: rgba(100, 116, 139, 0.14); color: var(--ink); }
+
+    .row-actions { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+    .empty { padding: 34px 16px; text-align: center; color: var(--muted); font-size: 13.5px; }
+
+    /* Mobile Cards (<= 760px) */
+    .mob-cards { display: none; flex-direction: column; gap: 10px; padding: 12px; }
+    .mob-card {
+      padding: 12px;
+      border-radius: 12px;
+      background: var(--subtle);
+      border: 1px solid var(--line);
+      border-left: 3.5px solid var(--ok);
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .mob-card.is-suspended { border-left-color: var(--danger); }
+    .mob-card-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+    .mob-card-meta { font-size: 12px; color: var(--muted); display: flex; flex-direction: column; gap: 3px; }
+    .mob-card-pills { display: flex; flex-wrap: wrap; gap: 5px; }
+    .mob-card-actions { display: flex; gap: 6px; flex-wrap: wrap; padding-top: 6px; border-top: 1px dashed var(--line); }
+
+    /* Modal */
+    dialog {
+      width: min(480px, calc(100vw - 24px));
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      padding: 0;
+      background: var(--surface);
+      color: var(--ink);
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.4);
+    }
+    dialog::backdrop { background: rgba(4, 14, 26, 0.62); backdrop-filter: blur(3px); }
+    .dlg-head {
+      padding: 16px 18px;
+      border-bottom: 1px solid var(--line);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .dlg-head h2 { margin: 0; font-size: 16px; font-weight: 800; }
+    .dlg-body { padding: 16px 18px; }
+    .dlg-foot {
+      padding: 12px 18px;
+      border-top: 1px solid var(--line);
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+    }
+
+    #toast {
+      position: fixed;
+      right: 16px;
+      bottom: 18px;
+      z-index: 9999;
+      padding: 10px 14px;
+      border-radius: 10px;
+      background: #0a1e36;
+      color: #fff;
+      font-size: 13px;
+      font-weight: 700;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+      display: none;
+    }
+
+    @media (max-width: 760px) {
+      .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .table-scroll { display: none; }
+      .mob-cards { display: flex; }
+      .field input, .field select, .field textarea, .toolbar-filters input, .toolbar-filters select { font-size: 16px; }
+    }
+  </style>
+  <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
+  <script defer src="platform.js?v=1"></script>
+</head>
+
+<body>
+  <!-- Platform Owner Passcode Gate -->
+  <section class="gate" id="platform-gate">
+    <div class="gate-card">
+      <div class="brand-row">
+        <span class="brand-mark">t</span>
+        <div>
+          <strong>Tide ERP Platform</strong>
+          <small>Registered Accounts Control Center</small>
+        </div>
+      </div>
+      <div class="privacy-pill">
+        <span>🛡️</span>
+        <span>Privacy-isolated control plane: displays ONLY company name, business mode, branch count, address, and account status. Zero tenant business data or personal user info is accessible.</span>
+      </div>
+      <h1 id="gate-title">Loading Platform Security…</h1>
+      <p id="gate-desc">Connecting to Tide ERP Platform Registry.</p>
+      <div class="err-msg" id="gate-err" hidden></div>
+
+      <!-- Setup form (first visit only) -->
+      <form id="setup-form" hidden>
+        <div class="field">
+          <label for="setup-pass">Create Platform Owner Passcode (min 8 chars)</label>
+          <input id="setup-pass" type="password" minlength="8" autocomplete="new-password" placeholder="Enter strong passcode" required>
+        </div>
+        <div class="field">
+          <label for="setup-pass-confirm">Confirm Passcode</label>
+          <input id="setup-pass-confirm" type="password" minlength="8" autocomplete="new-password" placeholder="Re-enter passcode" required>
+        </div>
+        <button type="submit" class="btn primary full">Initialize Platform Control Center →</button>
+      </form>
+
+      <!-- Unlock form -->
+      <form id="unlock-form" hidden>
+        <div class="field">
+          <label for="unlock-pass">Platform Owner Passcode</label>
+          <input id="unlock-pass" type="password" autocomplete="current-password" placeholder="Enter platform passcode" required>
+        </div>
+        <button type="submit" class="btn primary full">Unlock Control Center →</button>
+      </form>
+    </div>
+  </section>
+
+  <!-- Authenticated Platform Control Shell -->
+  <div class="shell" id="platform-shell" hidden>
+    <header class="topbar">
+      <div class="topbar-left">
+        <span class="brand-mark">t</span>
+        <strong>Tide ERP Platform</strong>
+        <span class="topbar-badge">🛡️ Metadata Only · Zero PII</span>
+      </div>
+      <div class="topbar-right">
+        <button type="button" class="btn sm" id="btn-theme">☾ Theme</button>
+        <button type="button" class="btn sm" id="btn-passcode">🔑 Passcode</button>
+        <a href="/" class="btn sm" style="text-decoration:none">↗ Open ERP</a>
+        <button type="button" class="btn sm" id="btn-signout">Sign out</button>
+      </div>
+    </header>
+
+    <main class="wrap">
+      <div class="privacy-banner">
+        <div>
+          <strong>Privacy Firewall Active:</strong> This platform only reads <code>tide_erp_platform_registry</code> (Company Name, Business Mode, Branch Count, Address, Plan &amp; Status). Tenant sales, stock, finances, and personal user credentials/contacts are strictly isolated and never loaded here.
+        </div>
+        <span id="live-status" class="pill active">● Live Sync</span>
+      </div>
+
+      <section class="kpi-grid">
+        <div class="kpi"><small>Registered Companies</small><strong id="kpi-total">0</strong></div>
+        <div class="kpi is-ok"><small>Active Accounts</small><strong id="kpi-active">0</strong></div>
+        <div class="kpi is-danger"><small>Suspended</small><strong id="kpi-suspended">0</strong></div>
+        <div class="kpi"><small>Total Branches</small><strong id="kpi-branches">0</strong></div>
+      </section>
+
+      <section class="panel">
+        <div class="toolbar">
+          <div class="toolbar-filters">
+            <input id="search-input" type="search" placeholder="Search company name, workspace ID, or address…">
+            <select id="filter-status" aria-label="Filter by status">
+              <option value="">All statuses</option>
+              <option value="Active">Active</option>
+              <option value="Suspended">Suspended</option>
+            </select>
+            <select id="filter-mode" aria-label="Filter by business mode">
+              <option value="">All modes</option>
+              <option value="hybrid">Hybrid</option>
+              <option value="wholesale">Wholesale</option>
+              <option value="retail">Retail</option>
+            </select>
+          </div>
+          <div class="toolbar-actions">
+            <button type="button" class="btn sm" id="btn-refresh">↻ Refresh</button>
+            <button type="button" class="btn sm" id="btn-export">↓ Export CSV</button>
+          </div>
+        </div>
+
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Company Name</th>
+                <th>Business Mode</th>
+                <th>Branches</th>
+                <th>Address</th>
+                <th>Plan</th>
+                <th>Status</th>
+                <th>Registered / Active</th>
+                <th>Controls</th>
+              </tr>
+            </thead>
+            <tbody id="registry-tbody">
+              <tr><td colspan="8" class="empty">Loading registered companies…</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="mob-cards" id="registry-mob-cards"></div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Control Dialog -->
+  <dialog id="ctrl-dialog">
+    <form id="ctrl-form">
+      <div class="dlg-head">
+        <h2 id="dlg-title">Manage Account</h2>
+        <button type="button" class="btn sm" id="dlg-close">✕</button>
+      </div>
+      <div class="dlg-body" id="dlg-body"></div>
+      <div class="dlg-foot">
+        <button type="button" class="btn" id="dlg-cancel">Cancel</button>
+        <button type="submit" class="btn primary" id="dlg-submit">Save Changes</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" role="status" aria-live="polite"></div>
+</body>
+
+</html>

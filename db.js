@@ -1227,3 +1227,112 @@ async function appendBranchStockMovement(destBranchId, movement, wsId = activeTe
     return false;
   }
 }
+
+// =========================================================================
+// Privacy-Isolated Platform Registry (Non-Personal Tenant Metadata Only)
+// NEVER writes user PII (names, emails, phones) or business records (sales, stock, finances).
+// =========================================================================
+const PLATFORM_REGISTRY_COLLECTION = 'tide_erp_platform_registry';
+let platformControlUnsub = null;
+let lastPlatformSyncKey = '';
+
+async function syncPlatformRegistryMetadata(stateObj, wsId = activeTenantWorkspaceId, { isNewRegistration = false } = {}) {
+  if (!stateObj || !navigator.onLine) return false;
+  const cleanWs = String(wsId || DEFAULT_WORKSPACE_ID).trim() || DEFAULT_WORKSPACE_ID;
+  const activeBranches = Array.isArray(stateObj.branches)
+    ? stateObj.branches.filter(b => b && b.status !== 'Inactive')
+    : [];
+  const branchCount = Math.max(1, activeBranches.length);
+  const companyName = String(stateObj.companyName || 'My Company').trim() || 'My Company';
+  const companyAddress = String(stateObj.companyAddress || '').trim();
+  const businessType = ['retail', 'wholesale', 'hybrid'].includes(stateObj.businessType)
+    ? stateObj.businessType
+    : 'hybrid';
+
+  const sig = `${cleanWs}|${companyName}|${companyAddress}|${businessType}|${branchCount}`;
+  if (!isNewRegistration && sig === lastPlatformSyncKey) return true;
+
+  const db = await ensureFirestoreReady();
+  if (!db) return false;
+  try {
+    const ref = db.collection(PLATFORM_REGISTRY_COLLECTION).doc(cleanWs);
+    const nowIso = new Date().toISOString();
+    const payload = {
+      workspaceId: cleanWs,
+      companyName,
+      companyAddress,
+      businessType,
+      branchCount,
+      lastActiveAt: nowIso
+    };
+    let exists = false;
+    if (!isNewRegistration) {
+      try {
+        const snap = await ref.get();
+        exists = Boolean(snap && snap.exists);
+      } catch {}
+    }
+    if (isNewRegistration || !exists) {
+      payload.registeredAt = nowIso;
+      payload.status = 'Active';
+      payload.planTier = 'Standard';
+      payload.maxBranches = 0;
+      payload.suspensionReason = '';
+      payload.adminNote = '';
+    }
+    await ref.set(payload, { merge: true });
+    lastPlatformSyncKey = sig;
+    return true;
+  } catch (err) {
+    console.warn('Platform registry metadata sync skipped:', err);
+    return false;
+  }
+}
+
+async function fetchPlatformAccountControls(wsId = activeTenantWorkspaceId) {
+  const cleanWs = String(wsId || DEFAULT_WORKSPACE_ID).trim() || DEFAULT_WORKSPACE_ID;
+  if (!navigator.onLine) return null;
+  const db = await ensureFirestoreReady();
+  if (!db) return null;
+  try {
+    const ref = db.collection(PLATFORM_REGISTRY_COLLECTION).doc(cleanWs);
+    let snap = null;
+    try { snap = await ref.get({ source: 'server' }); } catch { snap = await ref.get(); }
+    if (!snap || !snap.exists) return null;
+    const d = snap.data() || {};
+    return {
+      workspaceId: cleanWs,
+      status: d.status === 'Suspended' ? 'Suspended' : 'Active',
+      planTier: d.planTier || 'Standard',
+      maxBranches: Math.max(0, Number(d.maxBranches) || 0),
+      suspensionReason: String(d.suspensionReason || '').trim()
+    };
+  } catch {
+    return null;
+  }
+}
+
+function subscribePlatformAccountControls(wsId, onChange) {
+  if (platformControlUnsub) {
+    try { platformControlUnsub(); } catch {}
+    platformControlUnsub = null;
+  }
+  if (!wsId || typeof onChange !== 'function' || !navigator.onLine) return;
+  ensureFirestoreReady().then(db => {
+    if (!db) return;
+    try {
+      const ref = db.collection(PLATFORM_REGISTRY_COLLECTION).doc(String(wsId).trim() || DEFAULT_WORKSPACE_ID);
+      platformControlUnsub = ref.onSnapshot(snap => {
+        if (!snap || !snap.exists) return;
+        const d = snap.data() || {};
+        onChange({
+          workspaceId: d.workspaceId || wsId,
+          status: d.status === 'Suspended' ? 'Suspended' : 'Active',
+          planTier: d.planTier || 'Standard',
+          maxBranches: Math.max(0, Number(d.maxBranches) || 0),
+          suspensionReason: String(d.suspensionReason || '').trim()
+        });
+      }, () => {});
+    } catch {}
+  }).catch(() => {});
+}

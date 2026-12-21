@@ -1,14 +1,14 @@
-const CACHE = 'tide-erp-v240';
+const CACHE = 'tide-erp-v241';
 const APP_SHELL_URL = './';
 const LOCAL_ASSETS = [
   './app.css?v=171',
   './firebase.js?v=9',
-  './db.js?v=121',
+  './db.js?v=122',
   './tax.js?v=94',
   './trash.js?v=97',
   './table-tools.js?v=6',
   './i18n.js?v=5',
-  './app.js?v=226',
+  './app.js?v=227',
   './manifest.webmanifest',
   './tide.svg',
   './icon-180.png',
@@ -117,8 +117,8 @@ self.addEventListener('fetch', event => {
     return;
   }
 
-  // Never intercept other external traffic (Firestore API/WebSocket, Google Fonts, etc.) or serverless /api/
-  if (url.origin !== location.origin || url.pathname.startsWith('/api/')) return;
+  // Never intercept other external traffic (Firestore API/WebSocket, Google Fonts, etc.), serverless /api/, or standalone /platform console
+  if (url.origin !== location.origin || url.pathname.startsWith('/api/') || url.pathname === '/platform' || url.pathname === '/platform.html') return;
 
   // 2. Navigation requests (opening app, refreshing, deep links like /#pos, or old /index.html shortcut)
   const isNavigation = event.request.mode === 'navigate'
