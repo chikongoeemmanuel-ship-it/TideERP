@@ -5541,7 +5541,34 @@ function refreshPosDomInPlace(changedProductId = null) {
   const barHost = document.getElementById('mobile-pos-cart-bar-host');
   if (barHost) barHost.innerHTML = renderMobilePosCartBar(total, totalQty);
 
+  updatePosBankHint(total);
+
   if (empty && posCartSheetOpen) setPosCartSheetOpen(false);
+}
+
+function updatePosBankHint(cartTotal = null) {
+  const hintEl = document.getElementById('pos-bank-hint');
+  if (!hintEl) return;
+  const input = document.getElementById('pos-bank-deposited');
+  const raw = String(input?.value ?? '').trim();
+  if (raw === '') {
+    hintEl.textContent = '';
+    hintEl.className = 'pos-bank-hint';
+    return;
+  }
+  const banked = Math.max(0, Number(raw) || 0);
+  const total = cartTotal !== null ? cartTotal : posCart.reduce((sum, line) => sum + line.qty * line.price, 0);
+  const diff = banked - total;
+  if (diff > 0) {
+    hintEl.textContent = `+${money(diff)} above this sale`;
+    hintEl.className = 'pos-bank-hint bank-txt-excess';
+  } else if (diff < 0) {
+    hintEl.textContent = `−${money(Math.abs(diff))} below this sale`;
+    hintEl.className = 'pos-bank-hint bank-txt-short';
+  } else {
+    hintEl.textContent = 'Matches sale total ✓';
+    hintEl.className = 'pos-bank-hint bank-txt-balanced';
+  }
 }
 
 function setPosLineQty(id, rawValue, { removeIfZero = false } = {}) {
@@ -5655,6 +5682,12 @@ function renderPOS() {
         </div>
         <div class="cart-list" id="pos-cart">${cartLines()}</div>
         <div id="pos-tax-summary">${renderTaxSummaryHTML(taxBreakdown, money)}</div>
+        ${shouldShowOrderBankDeposit() ? `
+        <div class="field pos-bank-deposit-field">
+          <label for="pos-bank-deposited">🏦 Amount sent to bank (optional)</label>
+          <input id="pos-bank-deposited" type="number" min="0" step="any" placeholder="e.g. ${Math.round(total) || 0}" inputmode="decimal">
+          <small id="pos-bank-hint" class="pos-bank-hint"></small>
+        </div>` : ''}
         <div class="field pos-method-field">
           <label>Payment method</label>
           <div class="pos-method-chips pos-mobile-only" role="group" aria-label="Payment method">
@@ -5793,11 +5826,15 @@ function completePOS() {
   const createdAt = existing?.createdAt || nowIso;
   const createdBy = existing?.createdBy || actor.name || 'User';
   const createdById = existing?.createdById || actor.id || '';
+  const posBankRaw = String(document.getElementById('pos-bank-deposited')?.value ?? '').trim();
+  const hasPosBank = posBankRaw !== '' && Number.isFinite(Number(posBankRaw)) && Number(posBankRaw) >= 0;
+  const bankDeposited = hasPosBank ? Number(posBankRaw) : (existing?.bankDeposited !== undefined ? Number(existing.bankDeposited) : undefined);
   const sale = {
     id: saleId, orderId: saleId, customer, date: today(),
     createdAt, createdBy, createdById,
     total, method, status: method === 'Credit' ? 'Pending' : 'Paid',
-    channel: 'POS', items
+    channel: 'POS', items,
+    ...(bankDeposited !== undefined ? { bankDeposited } : {})
   };
   state.sales.unshift(sale);
 
@@ -5807,7 +5844,8 @@ function completePOS() {
     createdAt, createdBy, createdById,
     subtotal: total, discount: 0, total, status: 'Final',
     finalAt: nowIso, paid: method === 'Credit' ? 0 : total,
-    posMethod: method, invoiceId: sale.id, items
+    posMethod: method, invoiceId: sale.id, items,
+    ...(bankDeposited !== undefined ? { bankDeposited } : {})
   };
 
   if (existing) state.orders = state.orders.map(item => item.id === existing.id ? order : item);
@@ -5899,6 +5937,7 @@ function salesOrderRows() {
     total: s.total, items: s.items || [], status: 'Final',
     finalAt: s.createdAt || (s.date ? new Date(`${s.date}T12:00:00`).toISOString() : new Date().toISOString()),
     paid: (s.status === 'Paid' || s.status === 'Fully paid') ? s.total : (Number(s.paid) || 0), posMethod: s.method, paymentMethod: s.method, invoiceId: s.id,
+    ...(s.bankDeposited !== undefined ? { bankDeposited: Number(s.bankDeposited) } : {}),
     discrepancies: s.discrepancies || []
   }));
   return [...state.orders, ...legacyPOS];
@@ -6111,6 +6150,12 @@ function mobileSalesCards(rows) {
           <span class="status-pill ${orderPaymentClass(order)}">${esc(paymentStatus)}</span>
           <span class="status-pill ${statusClass(order.status)}">${esc(order.status)}</span>
           ${deliveryBadge}
+          ${order.bankDeposited !== undefined && order.bankDeposited !== null ? (() => {
+            const bAmt = Number(order.bankDeposited) || 0;
+            const bDiff = bAmt - total;
+            const bCls = bDiff > 0 ? 'is-excess' : bDiff < 0 ? 'is-short' : 'is-balanced';
+            return `<span class="bank-diff-pill ${bCls}" title="Sent to bank: ${money(bAmt)} (${bDiff > 0 ? `+${money(bDiff)} above sale` : bDiff < 0 ? `−${money(Math.abs(bDiff))} short` : 'matches sale'})">🏦 ${money(bAmt)}</span>`;
+          })() : ''}
           ${attCount > 0 ? `<span class="status-pill status-attachment">📎 ${attCount}</span>` : ''}
           ${order.delivery?.status ? `<span class="status-pill mob-sc-ship-pill">🚚 ${esc(order.delivery.status)}</span>` : ''}
         </div>
@@ -6159,6 +6204,13 @@ function salesRows(rows) {
           <small class="row-source">${pos ? 'POS sale' : 'Sales order'}</small>
           ${Array.isArray(order.attachments) && order.attachments.length > 0 ? `<div style="margin-top:4px"><span class="status-pill status-attachment" title="${order.attachments.length} document(s) attached">📎 ${order.attachments.length} attachment${order.attachments.length > 1 ? 's' : ''}</span></div>` : ''}
           ${hasDiscrepancies ? `<div style="margin-top:4px"><span class="status-pill status-issue" title="${discrepancies.length} delivery mistake(s) reported">${unresolvedCount > 0 ? '⚠️' : '✓'} ${discrepancies.length} Delivery Mistake${discrepancies.length > 1 ? 's' : ''}${unresolvedCount > 0 ? ` (${unresolvedCount} open)` : ''}</span></div>` : ''}
+          ${order.bankDeposited !== undefined && order.bankDeposited !== null ? (() => {
+            const bAmt = Number(order.bankDeposited) || 0;
+            const bDiff = bAmt - total;
+            const bCls = bDiff > 0 ? 'is-excess' : bDiff < 0 ? 'is-short' : 'is-balanced';
+            const bNote = bDiff > 0 ? `+${money(bDiff)}` : bDiff < 0 ? `−${money(Math.abs(bDiff))}` : '✓';
+            return `<div style="margin-top:4px"><span class="bank-diff-pill ${bCls}" title="Sent to bank for this order: ${money(bAmt)}">🏦 ${money(bAmt)} (${bNote})</span></div>`;
+          })() : ''}
           ${order.delivery?.status ? `<div style="margin-top:4px"><span class="status-pill order-delivery-pill" title="${esc([order.delivery.driver, order.delivery.vehicle, order.delivery.address].filter(Boolean).join(' · '))}">🚚 ${esc(order.delivery.status)}</span></div>` : ''}
         </td>
         <td>${esc(order.customer)}</td>
@@ -10783,9 +10835,13 @@ function renderWholesaleReport() {
 }
 
 // =========================================================================
-// Retail & Hybrid: Daily Amount Sent to Bank (Unrecorded Sales Reconciliation)
+// Bank Reconciliation: Daily Log (Wholesale/Hybrid) + Per-Order Deposit (Retail/Hybrid)
 // =========================================================================
 function shouldShowBankDeposits() {
+  return getEffectiveBusinessMode() !== 'retail';
+}
+
+function shouldShowOrderBankDeposit() {
   return getEffectiveBusinessMode() !== 'wholesale';
 }
 
@@ -10802,9 +10858,13 @@ function recordedSalesForDate(dateStr) {
 function bankDepositTotalForDate(dateStr, excludeId = '') {
   const target = String(dateStr || '').slice(0, 10);
   if (!target) return 0;
-  return (state.bankDeposits || [])
+  const dailyTotal = (state.bankDeposits || [])
     .filter(d => d && d.id !== excludeId && String(d.date || '').slice(0, 10) === target)
     .reduce((s, d) => s + (Number(d.amount) || 0), 0);
+  const orderTotal = allFinalizedSales()
+    .filter(r => r && String(r.date || '').slice(0, 10) === target && r.bankDeposited !== undefined && r.bankDeposited !== null)
+    .reduce((s, r) => s + (Number(r.bankDeposited) || 0), 0);
+  return dailyTotal + orderTotal;
 }
 
 function buildBankDepositComparisonRows(start = '', end = '') {
@@ -10812,7 +10872,7 @@ function buildBankDepositComparisonRows(start = '', end = '') {
   const inWin = (d) => (!start || d >= start) && (!end || d <= end);
   const ensure = (dateKey) => {
     if (!byDate.has(dateKey)) {
-      byDate.set(dateKey, { date: dateKey, orderCount: 0, recordedSales: 0, banked: 0, deposits: [] });
+      byDate.set(dateKey, { date: dateKey, orderCount: 0, recordedSales: 0, dailyBanked: 0, orderBanked: 0, orderDepositsCount: 0, banked: 0, deposits: [] });
     }
     return byDate.get(dateKey);
   };
@@ -10823,23 +10883,31 @@ function buildBankDepositComparisonRows(start = '', end = '') {
     const row = ensure(dk);
     row.orderCount += 1;
     row.recordedSales += Number(r.total) || 0;
+    if (r.bankDeposited !== undefined && r.bankDeposited !== null) {
+      const bAmt = Number(r.bankDeposited) || 0;
+      row.orderBanked += bAmt;
+      row.orderDepositsCount += 1;
+      row.banked += bAmt;
+    }
   }
   for (const dep of (state.bankDeposits || [])) {
     if (!dep) continue;
     const dk = String(dep.date || '').slice(0, 10);
     if (!dk || !inWin(dk)) continue;
     const row = ensure(dk);
-    row.banked += Number(dep.amount) || 0;
+    const dAmt = Number(dep.amount) || 0;
+    row.dailyBanked += dAmt;
+    row.banked += dAmt;
     row.deposits.push(dep);
   }
 
   return [...byDate.values()]
-    .map(r => ({ ...r, difference: r.banked - r.recordedSales }))
+    .map(r => ({ ...r, hasAnyLog: r.deposits.length > 0 || r.orderDepositsCount > 0, difference: r.banked - r.recordedSales }))
     .sort((a, b) => b.date.localeCompare(a.date));
 }
 
 function renderBankDiffPill(row) {
-  if (!row.deposits.length && row.banked === 0) {
+  if (!row.hasAnyLog && !row.deposits.length && !row.orderDepositsCount && row.banked === 0) {
     return '<span class="bank-diff-pill is-pending">Not logged</span>';
   }
   if (row.difference > 0) {
@@ -10980,24 +11048,28 @@ function renderBankReconciliationReport() {
   const totalSales = rows.reduce((s, r) => s + r.recordedSales, 0);
   const totalBanked = rows.reduce((s, r) => s + r.banked, 0);
   const netVariance = totalBanked - totalSales;
-  const excessDays = rows.filter(r => r.deposits.length > 0 && r.difference > 0).length;
-  const shortDays = rows.filter(r => r.deposits.length > 0 && r.difference < 0).length;
-  const unloggedDays = rows.filter(r => r.recordedSales > 0 && !r.deposits.length).length;
+  const excessDays = rows.filter(r => r.hasAnyLog && r.difference > 0).length;
+  const shortDays = rows.filter(r => r.hasAnyLog && r.difference < 0).length;
+  const unloggedDays = rows.filter(r => r.recordedSales > 0 && !r.hasAnyLog).length;
 
   const bodyHtml = rows.map(r => {
-    const notes = r.deposits.map(d => d.note).filter(Boolean).join('; ');
+    const notes = [
+      ...(r.orderDepositsCount ? [`${r.orderDepositsCount} order deposit${r.orderDepositsCount === 1 ? '' : 's'} (${money(r.orderBanked)})`] : []),
+      ...(r.deposits.length ? [`${r.deposits.length} daily log${r.deposits.length === 1 ? '' : 's'} (${money(r.dailyBanked)})`] : []),
+      ...r.deposits.map(d => d.note).filter(Boolean)
+    ].join('; ');
     const actors = [...new Set(r.deposits.map(d => d.createdBy).filter(Boolean))].join(', ');
     return `
       <tr>
         <td><strong>${dateLabel(r.date)}</strong></td>
         <td>${r.orderCount}</td>
         <td><strong class="font-mono">${money(r.recordedSales)}</strong></td>
-        <td><strong class="font-mono">${money(r.banked)}</strong>${r.deposits.length > 1 ? `<small style="display:block;color:var(--muted)">${r.deposits.length} entries</small>` : ''}</td>
-        <td><strong class="font-mono" style="color:${r.difference > 0 ? '#b45309' : r.difference < 0 ? '#dc2626' : '#059669'}">${r.deposits.length ? `${r.difference > 0 ? '+' : r.difference < 0 ? '−' : ''}${money(Math.abs(r.difference))}` : '—'}</strong></td>
+        <td><strong class="font-mono">${money(r.banked)}</strong>${(r.deposits.length + r.orderDepositsCount) > 1 ? `<small style="display:block;color:var(--muted)">${r.deposits.length + r.orderDepositsCount} entries</small>` : ''}</td>
+        <td><strong class="font-mono" style="color:${r.difference > 0 ? '#b45309' : r.difference < 0 ? '#dc2626' : '#059669'}">${r.hasAnyLog ? `${r.difference > 0 ? '+' : r.difference < 0 ? '−' : ''}${money(Math.abs(r.difference))}` : '—'}</strong></td>
         <td>${renderBankDiffPill(r)}</td>
         <td><small>${esc(notes || '—')}${actors ? `<br><span class="muted">By ${esc(actors)}</span>` : ''}</small></td>
         <td>
-          ${canPerformAction('record-bank-deposit') ? `<button type="button" class="button small" data-action="record-bank-deposit" data-date="${esc(r.date)}">${r.deposits.length ? '＋ / Edit' : '＋ Add'}</button>` : '—'}
+          ${shouldShowBankDeposits() && canPerformAction('record-bank-deposit') ? `<button type="button" class="button small" data-action="record-bank-deposit" data-date="${esc(r.date)}">${r.deposits.length ? '＋ / Edit' : '＋ Add'}</button>` : '<span class="muted" style="font-size:11px">Per order</span>'}
         </td>
       </tr>
     `;
@@ -11049,7 +11121,7 @@ function renderBankReconciliationReport() {
 }
 
 function renderReports() {
-  const showBankTab = shouldShowBankDeposits() || (state.bankDeposits || []).length > 0;
+  const showBankTab = true;
   const tabs = [
     { id: 'overview', icon: '📊', label: 'Financial Overview' },
     ...(showBankTab ? [{ id: 'bank-deposits', icon: '🏦', label: 'Bank Reconciliation' }] : []),
@@ -11129,14 +11201,11 @@ function renderReports() {
   const receivable = accountOutstandingTotal('Customer');
   const payable = accountOutstandingTotal('Supplier');
   const periodLabel = reportPeriod === 'weekly' ? 'Weekly' : reportPeriod === 'annual' ? 'Annual' : 'Monthly';
-  const showBankOverview = shouldShowBankDeposits() || (state.bankDeposits || []).length > 0;
-  const periodBankedTotal = (state.bankDeposits || [])
-    .filter(d => d && String(d.date || '').slice(0, 10) >= data.start && String(d.date || '').slice(0, 10) <= data.end)
-    .reduce((s, d) => s + (Number(d.amount) || 0), 0);
+  const periodBankRows = buildBankDepositComparisonRows(data.start, data.end);
+  const periodBankedTotal = periodBankRows.reduce((s, r) => s + r.banked, 0);
+  const periodHasAnyBank = periodBankRows.some(r => r.hasAnyLog);
   const periodBankVariance = periodBankedTotal - data.salesTotal;
-  const bankOverviewRows = showBankOverview
-    ? `<tr><td><strong>Amount sent to bank</strong></td><td><strong>${money(periodBankedTotal)}</strong></td><td>${periodLabel} logged bank deposits</td></tr><tr><td><strong>Bank vs recorded sales variance</strong></td><td><strong style="color:${periodBankVariance > 0 ? '#b45309' : periodBankVariance < 0 ? '#dc2626' : '#059669'}">${periodBankVariance > 0 ? '+' : periodBankVariance < 0 ? '−' : ''}${money(Math.abs(periodBankVariance))}</strong></td><td>${periodBankVariance > 0 ? 'Likely unrecorded sales' : periodBankVariance < 0 ? 'Shortfall / undeposited' : 'Balanced'}</td></tr>`
-    : '';
+  const bankOverviewRows = `<tr><td><strong>Amount sent to bank</strong></td><td><strong>${money(periodBankedTotal)}</strong></td><td>${periodLabel} daily logs &amp; per-order deposits</td></tr>${periodHasAnyBank ? `<tr><td><strong>Bank vs recorded sales variance</strong></td><td><strong style="color:${periodBankVariance > 0 ? '#b45309' : periodBankVariance < 0 ? '#dc2626' : '#059669'}">${periodBankVariance > 0 ? '+' : periodBankVariance < 0 ? '−' : ''}${money(Math.abs(periodBankVariance))}</strong></td><td>${periodBankVariance > 0 ? 'Likely unrecorded sales' : periodBankVariance < 0 ? 'Shortfall / undeposited' : 'Balanced'}</td></tr>` : ''}`;
 
   return `
     ${heading('Financial Reports', 'Visual financial summaries with weekly, monthly, and annual reporting periods.', `<button class="button" data-action="export-financial-report">↓ Export ${periodLabel.toLowerCase()} report</button>`)}
@@ -11955,6 +12024,8 @@ function openOrderForm(existing = null) {
     document.getElementById('order-paid').value = existing.paid || 0;
     const methodEl = document.getElementById('order-method');
     if (methodEl) methodEl.value = initialMethod;
+    const bankDepEl = document.getElementById('order-bank-deposited');
+    if (bankDepEl) bankDepEl.value = existing.bankDeposited !== undefined && existing.bankDeposited !== null ? existing.bankDeposited : '';
     seedTransactionLineValues('order', existing.items || [], 'unitPrice');
   }
   updateOrderCreditBanner();
@@ -12174,7 +12245,10 @@ function transactionProductPicker(kind) {
 
 function transactionPaymentSummary(kind) {
   const purchaseMethodField = kind === 'purchase' ? selectField('purchase-method', 'Payment method', ['Cash', 'M-Pesa', 'Bank transfer', 'Card'], 'Cash') : '';
-  return `<section class="transaction-summary" data-transaction-summary="${kind}"><h3>Payment summary</h3><div class="transaction-summary-row"><span>Products subtotal</span><strong data-summary-subtotal>${money(0)}</strong></div><div class="form-grid transaction-adjustments">${inputField(`${kind}-discount`, 'Discount (fixed amount)', '0', 'number', false, 0)}${inputField(`${kind}-additional`, 'Additional charges (shipping, etc.)', '0', 'number', false, 0)}${inputField(`${kind}-paid`, 'Amount paid', '0', 'number', false, 0)}${purchaseMethodField}<div class="field"><label>Payment status</label><div class="transaction-status" data-summary-status>Due</div></div></div><div class="transaction-summary-row"><span>Discount</span><strong data-summary-discount>${money(0)}</strong></div><div class="transaction-summary-row"><span>Additional charges</span><strong data-summary-additional>${money(0)}</strong></div><div class="transaction-summary-row transaction-total"><span>Total to pay</span><strong data-summary-total>${money(0)}</strong></div><div class="transaction-summary-row"><span>Amount paid</span><strong data-summary-paid>${money(0)}</strong></div><div class="transaction-summary-row"><span>Balance due</span><strong data-summary-balance>${money(0)}</strong></div></section>`;
+  const showOrderBank = kind === 'order' && shouldShowOrderBankDeposit();
+  const orderBankField = showOrderBank ? `<div class="field"><label for="order-bank-deposited">🏦 Amount sent to bank</label><input id="order-bank-deposited" name="order-bank-deposited" type="number" min="0" step="any" placeholder="Optional (deposited)" value=""></div>` : '';
+  const orderBankSummaryRow = showOrderBank ? `<div class="transaction-summary-row transaction-bank-row"><span>🏦 Sent to bank</span><strong data-summary-bank>—</strong></div>` : '';
+  return `<section class="transaction-summary" data-transaction-summary="${kind}"><h3>Payment summary</h3><div class="transaction-summary-row"><span>Products subtotal</span><strong data-summary-subtotal>${money(0)}</strong></div><div class="form-grid transaction-adjustments">${inputField(`${kind}-discount`, 'Discount (fixed amount)', '0', 'number', false, 0)}${inputField(`${kind}-additional`, 'Additional charges (shipping, etc.)', '0', 'number', false, 0)}${inputField(`${kind}-paid`, 'Amount paid', '0', 'number', false, 0)}${purchaseMethodField}${orderBankField}<div class="field"><label>Payment status</label><div class="transaction-status" data-summary-status>Due</div></div></div><div class="transaction-summary-row"><span>Discount</span><strong data-summary-discount>${money(0)}</strong></div><div class="transaction-summary-row"><span>Additional charges</span><strong data-summary-additional>${money(0)}</strong></div><div class="transaction-summary-row transaction-total"><span>Total to pay</span><strong data-summary-total>${money(0)}</strong></div><div class="transaction-summary-row"><span>Amount paid</span><strong data-summary-paid>${money(0)}</strong></div><div class="transaction-summary-row"><span>Balance due</span><strong data-summary-balance>${money(0)}</strong></div>${orderBankSummaryRow}</section>`;
 }
 
 function transactionLineTotals(kind) {
@@ -12193,7 +12267,31 @@ function transactionLineTotals(kind) {
   summary.querySelector('[data-summary-paid]').textContent = money(paid);
   summary.querySelector('[data-summary-balance]').textContent = money(balance);
   summary.querySelector('[data-summary-status]').textContent = total <= 0 || paid >= total ? 'Fully paid' : paid > 0 ? 'Partially paid' : 'Due';
-  if (kind === 'order') updateOrderCreditBanner();
+  if (kind === 'order') {
+    const bankOut = summary.querySelector('[data-summary-bank]');
+    const bankInput = document.getElementById('order-bank-deposited');
+    if (bankOut && bankInput) {
+      const rawBank = String(bankInput.value ?? '').trim();
+      if (rawBank === '') {
+        bankOut.textContent = 'Not entered';
+        bankOut.className = 'muted';
+      } else {
+        const bVal = Math.max(0, Number(rawBank) || 0);
+        const bDiff = bVal - total;
+        if (bDiff > 0) {
+          bankOut.textContent = `${money(bVal)} (+${money(bDiff)} above total)`;
+          bankOut.className = 'bank-txt-excess';
+        } else if (bDiff < 0) {
+          bankOut.textContent = `${money(bVal)} (−${money(Math.abs(bDiff))} short)`;
+          bankOut.className = 'bank-txt-short';
+        } else {
+          bankOut.textContent = `${money(bVal)} (Balanced ✓)`;
+          bankOut.className = 'bank-txt-balanced';
+        }
+      }
+    }
+    updateOrderCreditBanner();
+  }
   return { lines, subtotal, discount, additional, total, paid, balance };
 }
 
@@ -12349,7 +12447,10 @@ function renderTransactionSuggestions(kind, term, showWhenEmpty = false) {
 
 function openOrderPayment(id) {
   const order = state.orders.find(o => o.id === id); if (!order) return;
-  openDialog('order-payment', 'Add customer payment', `Record a payment for ${esc(order.id)}.`, `${inputField('order-payment-amount', 'Amount (TZS)', '', 'number', true, Math.max(0, order.total - (order.paid || 0)))}${selectField('order-payment-method', 'Method', ['Cash', 'M-Pesa', 'Bank transfer', 'Card'])}${renderAttachmentUploader([], 'order-payment')}`, 'Record payment');
+  const bankField = shouldShowOrderBankDeposit()
+    ? `<div class="field"><label for="order-payment-bank-deposited">🏦 Amount sent to bank (optional, adds to order)</label><input id="order-payment-bank-deposited" name="order-payment-bank-deposited" type="number" min="0" step="any" placeholder="${order.bankDeposited !== undefined ? `Currently ${money(order.bankDeposited)} banked` : 'e.g. amount deposited for this payment'}" value=""></div>`
+    : '';
+  openDialog('order-payment', 'Add customer payment', `Record a payment for ${esc(order.id)}.`, `${inputField('order-payment-amount', 'Amount (TZS)', '', 'number', true, Math.max(0, order.total - (order.paid || 0)))}${selectField('order-payment-method', 'Method', ['Cash', 'M-Pesa', 'Bank transfer', 'Card'])}${bankField}${renderAttachmentUploader([], 'order-payment')}`, 'Record payment');
   document.getElementById('modal-content').dataset.recordId = id;
 }
 
@@ -12812,7 +12913,13 @@ async function handleDialogSubmit(form) {
     const deliveryObj = (dStatus || dDate || dDriver || dVehicle || dAddress)
       ? { status: dStatus || 'Pending Dispatch', date: dDate || date, driver: dDriver, vehicle: dVehicle, address: dAddress, updatedAt: nowIso }
       : (editing ? (order.delivery || null) : null);
-    Object.assign(updated, { customer, date, due: date, subtotal: totals.subtotal, discount: totals.discount, additionalCharges: totals.additional, total: totals.total, paid: totals.paid, paymentMethod: method, items, delivery: deliveryObj, attachments: structuredClone(currentDraftAttachments) });
+    const bankDepInput = document.getElementById('order-bank-deposited');
+    const rawBankDep = bankDepInput ? String(bankDepInput.value ?? '').trim() : '';
+    const bankPatch = bankDepInput
+      ? (rawBankDep !== '' && Number.isFinite(Number(rawBankDep)) && Number(rawBankDep) >= 0 ? { bankDeposited: Number(rawBankDep) } : { bankDeposited: undefined })
+      : {};
+    Object.assign(updated, { customer, date, due: date, subtotal: totals.subtotal, discount: totals.discount, additionalCharges: totals.additional, total: totals.total, paid: totals.paid, paymentMethod: method, items, delivery: deliveryObj, attachments: structuredClone(currentDraftAttachments) }, bankPatch);
+    if (bankDepInput && rawBankDep === '') delete updated.bankDeposited;
     if (wasInvoicedOrder) updated.status = 'Edited';
     if (updated.source === 'POS') updated.posMethod = method;
     const changedProducts = [];
@@ -13369,7 +13476,12 @@ async function handleDialogSubmit(form) {
     const order = state.orders.find(o => o.id === form.dataset.recordId), amount = Number(val('order-payment-amount')) || 0;
     if (!order || amount <= 0) { toast('Enter a payment amount greater than zero'); return; }
     const applied = Math.min(amount, Math.max(0, order.total - (order.paid || 0))); order.paid = (order.paid || 0) + applied;
+    const rawPayBank = String(document.getElementById('order-payment-bank-deposited')?.value ?? '').trim();
+    if (rawPayBank !== '' && Number.isFinite(Number(rawPayBank)) && Number(rawPayBank) >= 0) {
+      order.bankDeposited = (Number(order.bankDeposited) || 0) + Number(rawPayBank);
+    }
     const invoice = ensureOrderInvoice(order); invoice.paid = order.paid; invoice.method = val('order-payment-method') || 'Cash'; invoice.status = orderPaymentStatus(order) === 'Fully paid' ? 'Paid' : 'Pending';
+    if (order.bankDeposited !== undefined) invoice.bankDeposited = order.bankDeposited;
     const entry = state.customers.some(c => c.name === order.customer) ? postAccountEntry({ partyType: 'Customer', party: order.customer, type: 'Credit', amount: applied, memo: `Payment · ${invoice.method} · ${order.id}`, sourceType: 'order-payment', sourceId: order.id }) : null;
     if (currentDraftAttachments && currentDraftAttachments.length) {
       if (entry) entry.attachments = structuredClone(currentDraftAttachments);
@@ -14400,7 +14512,13 @@ function handleAction(button) {
         `${deliveryBox}${issuesBox}
         <div class="table-scroll"><table class="data-table"><thead><tr><th>Product</th><th>Qty</th><th>Unit price</th><th>Total</th></tr></thead><tbody>${lines}</tbody></table></div>
         <div style="display:flex;justify-content:space-between;align-items:center;margin-top:14px;flex-wrap:wrap;gap:8px">
-          <p style="margin:0"><strong>Total ${money(order.total)} · Paid ${money(order.paid || 0)}${orderDue > 0 ? ` · <span style="color:${orderPayStatus === 'Partially paid' ? '#d97706' : '#dc2626'}">Due ${money(orderDue)}</span>` : ''} · ${orderPayStatus}</strong> · Method: <span class="status-pill ${methodPillClass(order)}" style="font-size:11px;padding:2px 8px">${esc(orderPaymentMethodLabel(order))}</span></p>
+          <p style="margin:0"><strong>Total ${money(order.total)} · Paid ${money(order.paid || 0)}${orderDue > 0 ? ` · <span style="color:${orderPayStatus === 'Partially paid' ? '#d97706' : '#dc2626'}">Due ${money(orderDue)}</span>` : ''} · ${orderPayStatus}</strong> · Method: <span class="status-pill ${methodPillClass(order)}" style="font-size:11px;padding:2px 8px">${esc(orderPaymentMethodLabel(order))}</span>${order.bankDeposited !== undefined && order.bankDeposited !== null ? (() => {
+            const bAmt = Number(order.bankDeposited) || 0;
+            const bDiff = bAmt - Number(order.total || 0);
+            const bCls = bDiff > 0 ? 'is-excess' : bDiff < 0 ? 'is-short' : 'is-balanced';
+            const bTxt = bDiff > 0 ? `+${money(bDiff)} above total` : bDiff < 0 ? `−${money(Math.abs(bDiff))} short` : 'Matches total ✓';
+            return ` · <span class="bank-diff-pill ${bCls}">🏦 Sent to bank: ${money(bAmt)} (${bTxt})</span>`;
+          })() : ''}</p>
           <div style="display:flex;gap:6px;flex-wrap:wrap">
             <button class="button small" data-action="update-order-delivery" data-id="${esc(order.id)}">🚚 Delivery</button>
             <button class="button small" data-action="manage-delivery-issues" data-id="${esc(order.id)}">⚠️ Delivery Mistakes</button>
@@ -15116,14 +15234,14 @@ function handleAction(button) {
       const receivables = accountOutstandingTotal('Customer');
       const payables = accountOutstandingTotal('Supplier');
       const methodTotals = new Map(); report.sales.forEach(sale => { const method = sale.method || 'Other'; methodTotals.set(method, (methodTotals.get(method) || 0) + (Number(sale.total) || 0)); });
-      const reportBanked = (state.bankDeposits || [])
-        .filter(d => d && String(d.date || '').slice(0, 10) >= report.start && String(d.date || '').slice(0, 10) <= report.end)
-        .reduce((s, d) => s + (Number(d.amount) || 0), 0);
+      const reportBankRows = buildBankDepositComparisonRows(report.start, report.end);
+      const reportBanked = reportBankRows.reduce((s, r) => s + r.banked, 0);
+      const reportHasBank = reportBankRows.some(r => r.hasAnyLog);
       downloadCSV(`tide-financial-${reportPeriod}-${today()}.csv`, [
         ['Report', report.label], ['From', report.start], ['To', report.end], [],
         ['Measure', 'Amount TZS'],
         ['Sales revenue', report.salesTotal],
-        ...(shouldShowBankDeposits() || reportBanked > 0 ? [
+        ...(reportHasBank || shouldShowBankDeposits() ? [
           ['Amount sent to bank', reportBanked],
           ['Bank vs recorded sales variance', reportBanked - report.salesTotal]
         ] : []),
@@ -15276,15 +15394,18 @@ function handleAction(button) {
     case 'export-bank-report': {
       const rows = buildBankDepositComparisonRows();
       downloadCSV(`tide-bank-reconciliation-${today()}.csv`, [
-        ['Date', 'Orders Count', 'Recorded Sales TZS', 'Amount Sent to Bank TZS', 'Difference (Banked - Sales) TZS', 'Status', 'Entries', 'Notes', 'Logged By'],
+        ['Date', 'Orders Count', 'Recorded Sales TZS', 'Daily Bank Log TZS', 'Per-Order Banked TZS', 'Total Sent to Bank TZS', 'Difference (Banked - Sales) TZS', 'Status', 'Daily Entries', 'Order Deposits', 'Notes', 'Logged By'],
         ...rows.map(r => [
           r.date,
           r.orderCount,
           r.recordedSales,
+          r.dailyBanked,
+          r.orderBanked,
           r.banked,
-          r.deposits.length ? r.difference : '',
-          !r.deposits.length ? 'Not logged' : r.difference > 0 ? 'Unrecorded excess' : r.difference < 0 ? 'Shortfall' : 'Balanced',
+          r.hasAnyLog ? r.difference : '',
+          !r.hasAnyLog ? 'Not logged' : r.difference > 0 ? 'Unrecorded excess' : r.difference < 0 ? 'Shortfall' : 'Balanced',
           r.deposits.length,
+          r.orderDepositsCount,
           r.deposits.map(d => d.note).filter(Boolean).join('; '),
           [...new Set(r.deposits.map(d => d.createdBy).filter(Boolean))].join(', ')
         ])
@@ -16048,6 +16169,12 @@ document.addEventListener('input', event => {
       const amt = document.getElementById('bank-deposit-amount')?.value || 0;
       pv.innerHTML = renderBankDepositPreviewHtml(dt, amt, pv.dataset.excludeId || '');
     }
+  }
+  if (event.target.id === 'pos-bank-deposited') {
+    updatePosBankHint();
+  }
+  if (event.target.id === 'order-bank-deposited') {
+    transactionLineTotals('order');
   }
   if (event.target.id === 'pos-search') {
     const term = event.target.value || '';
