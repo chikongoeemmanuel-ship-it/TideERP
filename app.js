@@ -98,6 +98,7 @@ const initialState = {
   activityLog: [],
   stockTransfers: [],
   grns: [],
+  bankDeposits: [],
   stocktakeDraft: null,
   stocktakes: [
     {
@@ -125,7 +126,7 @@ const initialState = {
 
 const branchCollections = [
   'products', 'customers', 'suppliers', 'orders', 'sales',
-  'returns', 'purchaseReturns', 'purchases', 'grns', 'expenses', 'entries', 'queue',
+  'returns', 'purchaseReturns', 'purchases', 'grns', 'bankDeposits', 'expenses', 'entries', 'queue',
   'stockMovements', 'trashBin', 'stocktakeDraft', 'stocktakes'
 ];
 
@@ -533,6 +534,9 @@ function canPerformAction(action, element = null) {
     case 'new-branch': case 'edit-branch': return user.isBootstrap || (isAdministratorUser(user) && require('branches', 'manage'));
     case 'print-delivery-note': case 'update-order-delivery': return require('sales', 'view') || require('sales', 'edit');
     case 'print-grn': return require('purchases', 'view') || require('purchases', 'receive');
+    case 'record-bank-deposit': case 'edit-bank-deposit': return require('sales', 'create') || require('pos', 'open') || require('sales', 'payments') || require('reports', 'view');
+    case 'delete-bank-deposit': return user.isBootstrap || isAdministratorUser(user) || require('sales', 'delete');
+    case 'export-bank-report': return require('reports', 'view') || require('sales', 'export');
     case 'print-stock-transfer': return require('inventory', 'view') || require('branches', 'view');
     case 'open-branch': return userCanManageAllBranches(user) && require('branches', 'open');
     case 'select-transaction-product': case 'remove-transaction-product': case 'add-transaction-product-btn': {
@@ -1095,6 +1099,7 @@ function createBlankWorkspaceState({ companyName, branchName = 'Main branch', cu
     purchaseReturns: [],
     purchases: [],
     grns: [],
+    bankDeposits: [],
     expenses: [],
     entries: [],
     queue: [],
@@ -1129,7 +1134,6 @@ function createBlankWorkspaceState({ companyName, branchName = 'Main branch', cu
     trashBin: [],
     activityLog: [],
     stockTransfers: [],
-  grns: [],
     stocktakeDraft: null,
     stocktakes: [],
     isRegistered: true
@@ -4619,6 +4623,31 @@ function renderHome() {
                 <td class="text-right font-mono text-warning"><strong>${money(unpaidTotal)}</strong></td>
                 <td class="text-right"><button type="button" class="hub-table-btn" data-page="sales">Manage Orders →</button></td>
               </tr>
+              ${shouldShowBankDeposits() ? (() => {
+                const todayBanked = bankDepositTotalForDate(todayStr);
+                const todayDiff = todayBanked - totalRevenueToday;
+                const todayDeps = (state.bankDeposits || []).filter(d => String(d.date || '').slice(0, 10) === todayStr);
+                const diffTag = todayDeps.length === 0 && todayBanked === 0
+                  ? '<span class="badge">Not logged yet</span>'
+                  : todayDiff > 0
+                    ? `<span class="badge badge-warning">+${money(todayDiff)} excess</span>`
+                    : todayDiff < 0
+                      ? `<span class="badge badge-loss">−${money(Math.abs(todayDiff))} short</span>`
+                      : '<span class="badge badge-profit">Balanced</span>';
+                return `
+              <tr>
+                <td>
+                  <div class="hub-table-cat">
+                    <span class="hub-bullet bullet-profit"></span>
+                    <strong>Daily Amount Sent to Bank</strong>
+                  </div>
+                </td>
+                <td class="text-muted">Cash banked today compared against recorded sales (${todayDeps.length} entr${todayDeps.length === 1 ? 'y' : 'ies'})</td>
+                <td class="text-center">${diffTag}</td>
+                <td class="text-right font-mono"><strong>${money(todayBanked)}</strong></td>
+                <td class="text-right"><button type="button" class="hub-table-btn" data-action="record-bank-deposit" data-date="${esc(todayStr)}">${todayBanked > 0 ? 'Add / View →' : '＋ Log Banked →'}</button></td>
+              </tr>`;
+              })() : ''}
               ` : ''}
             </tbody>
           </table>
@@ -5568,6 +5597,7 @@ function renderPOS() {
     ${heading('Point of sale', posDraftOrderId ? `Editing saved draft ${esc(posDraftOrderId)} · ${esc(state.branch)}` : `Fast checkout · ${esc(state.branch)}`, `
       <span class="status-pill ${navigator.onLine ? 'paid' : 'pending'}">${navigator.onLine ? 'Online' : 'Offline ready'}</span>
       <button class="button" data-action="save-pos-draft" ${posCart.length ? '' : 'disabled'}>Save draft</button>
+      ${shouldShowBankDeposits() && canPerformAction('record-bank-deposit') ? `<button class="button" data-action="record-bank-deposit" data-date="${esc(today())}">🏦 Daily bank</button>` : ''}
       <button class="button" data-page="sales">Sales &amp; orders</button>
       <button class="button" data-action="clear-cart">Clear cart</button>
     `)}
@@ -5908,9 +5938,15 @@ function renderSales() {
     .reduce((sum, r) => sum + Math.max(0, Number(r.total || 0) - Number(r.paid || 0)), 0);
 
   const deliveryMistakesCount = rows.filter(r => Array.isArray(r.discrepancies) && r.discrepancies.length > 0).length;
+  const showBank = shouldShowBankDeposits();
+  const todayBanked = showBank ? bankDepositTotalForDate(todayStr) : 0;
+  const todayRecordedForBank = showBank ? recordedSalesForDate(todayStr).total : 0;
+  const todayBankDiff = todayBanked - todayRecordedForBank;
+  const hasTodayBankEntry = showBank && (state.bankDeposits || []).some(d => String(d.date || '').slice(0, 10) === todayStr);
 
   return `
     ${heading('Sales & orders', 'Manage customer orders, fulfillments, invoices, and payments.', `
+      ${showBank && canPerformAction('record-bank-deposit') ? `<button class="button" data-action="record-bank-deposit" data-date="${esc(todayStr)}">🏦 Bank deposit</button>` : ''}
       <button class="button" data-page="pos">▦ Point of sale</button>
       <button class="button primary" data-action="new-order">＋ Sales order</button>
     `)}
@@ -5957,6 +5993,7 @@ function renderSales() {
 
     <section class="summary-strip">
       <div class="summary-mini"><small>Daily sales</small><strong>${money(dailySalesTotal)}</strong></div>
+      ${showBank ? `<div class="summary-mini is-clickable ${hasTodayBankEntry && todayBankDiff > 0 ? 'summary-warning' : ''}" data-action="record-bank-deposit" data-date="${esc(todayStr)}" role="button" tabindex="0" title="Click to record or add today's bank deposit"><small>Sent to bank (today)</small><strong>${money(todayBanked)}</strong><span class="bank-mini-sub ${!hasTodayBankEntry ? '' : todayBankDiff > 0 ? 'is-excess' : todayBankDiff < 0 ? 'is-short' : 'is-balanced'}">${!hasTodayBankEntry ? 'Tap to record ›' : todayBankDiff > 0 ? `+${money(todayBankDiff)} above sales` : todayBankDiff < 0 ? `−${money(Math.abs(todayBankDiff))} short` : 'Matches sales ✓'}</span></div>` : ''}
       <div class="summary-mini"><small>Daily expenses</small><strong>${money(dailyExpenseTotal)}</strong></div>
       <div class="summary-mini"><small>Unpaid invoices</small><strong>${money(unpaidTotal)}</strong></div>
       <div class="summary-mini ${deliveryMistakesCount > 0 ? 'summary-warning' : ''}"><small>Delivery mistakes</small><strong>${deliveryMistakesCount} order${deliveryMistakesCount === 1 ? '' : 's'}</strong></div>
@@ -5996,6 +6033,7 @@ function renderSales() {
         </table>
       </div>
     </section>
+    ${showBank ? renderSalesBankDepositSection() : ''}
   `;
 }
 
@@ -10744,9 +10782,277 @@ function renderWholesaleReport() {
   `;
 }
 
+// =========================================================================
+// Retail & Hybrid: Daily Amount Sent to Bank (Unrecorded Sales Reconciliation)
+// =========================================================================
+function shouldShowBankDeposits() {
+  return getEffectiveBusinessMode() !== 'wholesale';
+}
+
+function recordedSalesForDate(dateStr) {
+  const target = String(dateStr || '').slice(0, 10);
+  if (!target) return { total: 0, count: 0 };
+  const matches = allFinalizedSales().filter(r => String(r.date || '').slice(0, 10) === target);
+  return {
+    total: matches.reduce((s, r) => s + (Number(r.total) || 0), 0),
+    count: matches.length
+  };
+}
+
+function bankDepositTotalForDate(dateStr, excludeId = '') {
+  const target = String(dateStr || '').slice(0, 10);
+  if (!target) return 0;
+  return (state.bankDeposits || [])
+    .filter(d => d && d.id !== excludeId && String(d.date || '').slice(0, 10) === target)
+    .reduce((s, d) => s + (Number(d.amount) || 0), 0);
+}
+
+function buildBankDepositComparisonRows(start = '', end = '') {
+  const byDate = new Map();
+  const inWin = (d) => (!start || d >= start) && (!end || d <= end);
+  const ensure = (dateKey) => {
+    if (!byDate.has(dateKey)) {
+      byDate.set(dateKey, { date: dateKey, orderCount: 0, recordedSales: 0, banked: 0, deposits: [] });
+    }
+    return byDate.get(dateKey);
+  };
+
+  for (const r of allFinalizedSales()) {
+    const dk = String(r.date || '').slice(0, 10);
+    if (!dk || !inWin(dk)) continue;
+    const row = ensure(dk);
+    row.orderCount += 1;
+    row.recordedSales += Number(r.total) || 0;
+  }
+  for (const dep of (state.bankDeposits || [])) {
+    if (!dep) continue;
+    const dk = String(dep.date || '').slice(0, 10);
+    if (!dk || !inWin(dk)) continue;
+    const row = ensure(dk);
+    row.banked += Number(dep.amount) || 0;
+    row.deposits.push(dep);
+  }
+
+  return [...byDate.values()]
+    .map(r => ({ ...r, difference: r.banked - r.recordedSales }))
+    .sort((a, b) => b.date.localeCompare(a.date));
+}
+
+function renderBankDiffPill(row) {
+  if (!row.deposits.length && row.banked === 0) {
+    return '<span class="bank-diff-pill is-pending">Not logged</span>';
+  }
+  if (row.difference > 0) {
+    return `<span class="bank-diff-pill is-excess" title="Amount sent to bank exceeds recorded sales — possible unrecorded sales">+${money(row.difference)} unrecorded excess</span>`;
+  }
+  if (row.difference < 0) {
+    return `<span class="bank-diff-pill is-short" title="Less than recorded sales was sent to bank">−${money(Math.abs(row.difference))} short</span>`;
+  }
+  return '<span class="bank-diff-pill is-balanced">✓ Balanced</span>';
+}
+
+function renderBankDepositPreviewHtml(dateStr, amountVal, excludeId = '') {
+  const safeDate = String(dateStr || today()).slice(0, 10);
+  const rec = recordedSalesForDate(safeDate);
+  const prevBanked = bankDepositTotalForDate(safeDate, excludeId);
+  const entering = Math.max(0, Number(amountVal) || 0);
+  const totalBanked = prevBanked + entering;
+  const diff = totalBanked - rec.total;
+  const cls = diff > 0 ? 'is-excess' : diff < 0 ? 'is-short' : 'is-balanced';
+  const note = diff > 0
+    ? `<strong>+${money(diff)}</strong> above recorded sales (likely unrecorded sales)`
+    : diff < 0
+      ? `<strong>−${money(Math.abs(diff))}</strong> below recorded sales`
+      : '<strong>Matches</strong> recorded sales exactly';
+  return `
+    <div class="bank-preview-grid">
+      <div><small>Recorded sales (${rec.count})</small><strong class="font-mono">${money(rec.total)}</strong></div>
+      <div><small>Already logged</small><strong class="font-mono">${money(prevBanked)}</strong></div>
+      <div><small>New banked total</small><strong class="font-mono">${money(totalBanked)}</strong></div>
+    </div>
+    <div class="bank-preview-diff ${cls}">Difference (Banked − Sales): ${note}</div>
+  `;
+}
+
+function openBankDepositDialog({ date = '', existingId = '' } = {}) {
+  const existing = existingId ? (state.bankDeposits || []).find(d => d.id === existingId) : null;
+  const targetDate = existing ? String(existing.date || today()).slice(0, 10) : (String(date || today()).slice(0, 10));
+  const initialAmount = existing ? Number(existing.amount || 0) : '';
+  const dayDeposits = (state.bankDeposits || []).filter(d => String(d.date || '').slice(0, 10) === targetDate && d.id !== existingId);
+
+  const dayListHtml = dayDeposits.length ? `
+    <div class="bank-entries-mini">
+      <small style="font-weight:700;color:var(--muted)">Existing entries for ${dateLabel(targetDate)}</small>
+      ${dayDeposits.map(d => `
+        <div class="bank-entry-mini-row">
+          <span><strong class="font-mono">${money(d.amount)}</strong>${d.note ? ` · ${esc(d.note)}` : ''}${d.createdBy ? ` <small class="muted">(${esc(d.createdBy)})</small>` : ''}</span>
+          <div style="display:flex;gap:4px">
+            <button type="button" class="button small" data-action="edit-bank-deposit" data-id="${esc(d.id)}">Edit</button>
+            ${canPerformAction('delete-bank-deposit') ? `<button type="button" class="button small danger-action" data-action="delete-bank-deposit" data-id="${esc(d.id)}">×</button>` : ''}
+          </div>
+        </div>
+      `).join('')}
+    </div>
+  ` : '';
+
+  const content = `
+    <div class="form-grid">
+      ${inputField('bank-deposit-date', 'Sales Date', '', 'date', true, targetDate)}
+      ${inputField('bank-deposit-amount', 'Amount Sent to Bank (TSh)', 'e.g. 250000', 'number', true, initialAmount)}
+      <div class="field full">
+        <label for="bank-deposit-note">Note (Optional)</label>
+        <input id="bank-deposit-note" name="bank-deposit-note" type="text" value="${esc(existing?.note || '')}" placeholder="e.g. Evening cash deposit">
+      </div>
+    </div>
+    <div id="bank-deposit-preview" class="bank-deposit-preview" data-exclude-id="${esc(existingId)}">
+      ${renderBankDepositPreviewHtml(targetDate, initialAmount, existingId)}
+    </div>
+    ${dayListHtml}
+  `;
+
+  openDialog(
+    'save-bank-deposit',
+    existing ? `Edit Bank Deposit · ${dateLabel(targetDate)}` : '🏦 Daily Amount Sent to Bank',
+    'Record the daily total sent to the bank to compare against recorded POS & sales orders and spot unrecorded sales.',
+    content,
+    existing ? 'Update amount' : 'Save amount'
+  );
+  const form = document.getElementById('modal-content');
+  if (form) form.dataset.recordId = existingId || '';
+}
+
+function renderSalesBankDepositSection() {
+  const rows = buildBankDepositComparisonRows(salesDateFrom, salesDateTo).slice(0, 12);
+  const bodyHtml = rows.map(r => {
+    const firstDep = r.deposits[0];
+    const actors = [...new Set(r.deposits.map(d => d.createdBy).filter(Boolean))].join(', ');
+    return `
+      <tr>
+        <td><strong>${dateLabel(r.date)}</strong><small style="display:block;color:var(--muted)">${r.orderCount} order${r.orderCount === 1 ? '' : 's'}</small></td>
+        <td><strong class="font-mono">${money(r.recordedSales)}</strong></td>
+        <td><strong class="font-mono">${money(r.banked)}</strong>${r.deposits.length > 1 ? `<small style="display:block;color:var(--muted)">${r.deposits.length} entries</small>` : ''}</td>
+        <td>${renderBankDiffPill(r)}</td>
+        <td>${actors ? `<span class="row-actor-pill">${esc(actors)}</span>` : '<span class="muted">—</span>'}</td>
+        <td>
+          <div style="display:flex;gap:5px;flex-wrap:wrap">
+            ${canPerformAction('record-bank-deposit') ? `<button type="button" class="button small" data-action="record-bank-deposit" data-date="${esc(r.date)}">${r.deposits.length ? '＋ / Manage' : '＋ Log amount'}</button>` : ''}
+            ${firstDep && r.deposits.length === 1 && canPerformAction('edit-bank-deposit') ? `<button type="button" class="button small" data-action="edit-bank-deposit" data-id="${esc(firstDep.id)}">Edit</button>` : ''}
+          </div>
+        </td>
+      </tr>
+    `;
+  }).join('') || emptyRow(6, 'No sales or bank deposit entries yet for this range.');
+
+  return `
+    <section class="table-panel" style="margin-top:16px">
+      <div class="table-heading">
+        <div>
+          <h2>🏦 Daily Amount Sent to Bank</h2>
+          <p class="panel-subtitle">Compare actual daily bank deposits against recorded POS &amp; sales orders to catch unrecorded sales or shortfalls.</p>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button type="button" class="button small" data-action="export-bank-report">↓ Export CSV</button>
+          ${canPerformAction('record-bank-deposit') ? `<button type="button" class="button small primary" data-action="record-bank-deposit" data-date="${esc(today())}">＋ Record amount</button>` : ''}
+        </div>
+      </div>
+      <div class="table-scroll">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Date</th>
+              <th>Recorded Sales</th>
+              <th>Sent to Bank</th>
+              <th>Variance (Unrecorded / Short)</th>
+              <th>Logged By</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody>${bodyHtml}</tbody>
+        </table>
+      </div>
+    </section>
+  `;
+}
+
+function renderBankReconciliationReport() {
+  const range = reportDateRange();
+  const rows = buildBankDepositComparisonRows(range.start, range.end);
+  const totalSales = rows.reduce((s, r) => s + r.recordedSales, 0);
+  const totalBanked = rows.reduce((s, r) => s + r.banked, 0);
+  const netVariance = totalBanked - totalSales;
+  const excessDays = rows.filter(r => r.deposits.length > 0 && r.difference > 0).length;
+  const shortDays = rows.filter(r => r.deposits.length > 0 && r.difference < 0).length;
+  const unloggedDays = rows.filter(r => r.recordedSales > 0 && !r.deposits.length).length;
+
+  const bodyHtml = rows.map(r => {
+    const notes = r.deposits.map(d => d.note).filter(Boolean).join('; ');
+    const actors = [...new Set(r.deposits.map(d => d.createdBy).filter(Boolean))].join(', ');
+    return `
+      <tr>
+        <td><strong>${dateLabel(r.date)}</strong></td>
+        <td>${r.orderCount}</td>
+        <td><strong class="font-mono">${money(r.recordedSales)}</strong></td>
+        <td><strong class="font-mono">${money(r.banked)}</strong>${r.deposits.length > 1 ? `<small style="display:block;color:var(--muted)">${r.deposits.length} entries</small>` : ''}</td>
+        <td><strong class="font-mono" style="color:${r.difference > 0 ? '#b45309' : r.difference < 0 ? '#dc2626' : '#059669'}">${r.deposits.length ? `${r.difference > 0 ? '+' : r.difference < 0 ? '−' : ''}${money(Math.abs(r.difference))}` : '—'}</strong></td>
+        <td>${renderBankDiffPill(r)}</td>
+        <td><small>${esc(notes || '—')}${actors ? `<br><span class="muted">By ${esc(actors)}</span>` : ''}</small></td>
+        <td>
+          ${canPerformAction('record-bank-deposit') ? `<button type="button" class="button small" data-action="record-bank-deposit" data-date="${esc(r.date)}">${r.deposits.length ? '＋ / Edit' : '＋ Add'}</button>` : '—'}
+        </td>
+      </tr>
+    `;
+  }).join('') || emptyRow(8, 'No recorded sales or bank deposits in this reporting period.');
+
+  return `
+    <div class="report-period-toolbar">
+      <div>
+        <span class="report-period-label">Report period</span>
+        <div class="report-period-tabs">
+          ${[['weekly', 'Weekly'], ['monthly', 'Monthly'], ['annual', 'Annual']].map(([key, lbl]) => `<button type="button" class="report-period-tab ${reportPeriod === key ? 'active' : ''}" data-action="set-report-period" data-period="${key}">${lbl}</button>`).join('')}
+        </div>
+      </div>
+      <p>${esc(range.label)} · ${dateLabel(range.start)} – ${dateLabel(range.end)}</p>
+    </div>
+    <section class="summary-strip">
+      <div class="summary-mini"><small>Recorded sales</small><strong>${money(totalSales)}</strong></div>
+      <div class="summary-mini"><small>Total sent to bank</small><strong>${money(totalBanked)}</strong></div>
+      <div class="summary-mini ${netVariance !== 0 && totalBanked > 0 ? 'summary-warning' : ''}"><small>Net variance (Banked − Sales)</small><strong>${netVariance > 0 ? '+' : netVariance < 0 ? '−' : ''}${money(Math.abs(netVariance))}</strong></div>
+      <div class="summary-mini"><small>Audit flags</small><strong>${excessDays} excess · ${shortDays} short · ${unloggedDays} unlogged</strong></div>
+    </section>
+    <section class="table-panel">
+      <div class="table-heading">
+        <div>
+          <h2>Daily Bank Deposit vs Recorded Sales</h2>
+          <p class="panel-subtitle">Days where <strong>Sent to Bank</strong> exceeds <strong>Recorded Sales</strong> highlight likely unrecorded sales.</p>
+        </div>
+        ${canPerformAction('record-bank-deposit') ? `<button type="button" class="button small primary" data-action="record-bank-deposit" data-date="${esc(today())}">＋ Record deposit</button>` : ''}
+      </div>
+      <div class="table-scroll">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Date</th>
+              <th>Orders</th>
+              <th>Recorded Sales</th>
+              <th>Sent to Bank</th>
+              <th>Difference</th>
+              <th>Status</th>
+              <th>Note / By</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody>${bodyHtml}</tbody>
+        </table>
+      </div>
+    </section>
+  `;
+}
+
 function renderReports() {
+  const showBankTab = shouldShowBankDeposits() || (state.bankDeposits || []).length > 0;
   const tabs = [
     { id: 'overview', icon: '📊', label: 'Financial Overview' },
+    ...(showBankTab ? [{ id: 'bank-deposits', icon: '🏦', label: 'Bank Reconciliation' }] : []),
     { id: 'wholesale', icon: '🏢', label: 'Credit, Suppliers & GRN' },
     { id: 'product-sales', icon: '📦', label: 'Product Sales Report' },
     { id: 'product-purchases', icon: '🚚', label: 'Product Purchases Report' },
@@ -10762,6 +11068,17 @@ function renderReports() {
       `).join('')}
     </div>
   `;
+
+  if (reportActiveTab === 'bank-deposits') {
+    return `
+      ${heading('Bank Reconciliation Report', 'Daily amount sent to the bank compared against recorded POS & sales orders to reveal unrecorded sales.', `
+        <button class="button" data-action="export-bank-report">↓ Export Bank CSV</button>
+        ${canPerformAction('record-bank-deposit') ? `<button class="button primary" data-action="record-bank-deposit" data-date="${esc(today())}">＋ Record bank deposit</button>` : ''}
+      `)}
+      ${navHtml}
+      ${renderBankReconciliationReport()}
+    `;
+  }
 
   if (reportActiveTab === 'wholesale') {
     return `
@@ -10812,6 +11129,14 @@ function renderReports() {
   const receivable = accountOutstandingTotal('Customer');
   const payable = accountOutstandingTotal('Supplier');
   const periodLabel = reportPeriod === 'weekly' ? 'Weekly' : reportPeriod === 'annual' ? 'Annual' : 'Monthly';
+  const showBankOverview = shouldShowBankDeposits() || (state.bankDeposits || []).length > 0;
+  const periodBankedTotal = (state.bankDeposits || [])
+    .filter(d => d && String(d.date || '').slice(0, 10) >= data.start && String(d.date || '').slice(0, 10) <= data.end)
+    .reduce((s, d) => s + (Number(d.amount) || 0), 0);
+  const periodBankVariance = periodBankedTotal - data.salesTotal;
+  const bankOverviewRows = showBankOverview
+    ? `<tr><td><strong>Amount sent to bank</strong></td><td><strong>${money(periodBankedTotal)}</strong></td><td>${periodLabel} logged bank deposits</td></tr><tr><td><strong>Bank vs recorded sales variance</strong></td><td><strong style="color:${periodBankVariance > 0 ? '#b45309' : periodBankVariance < 0 ? '#dc2626' : '#059669'}">${periodBankVariance > 0 ? '+' : periodBankVariance < 0 ? '−' : ''}${money(Math.abs(periodBankVariance))}</strong></td><td>${periodBankVariance > 0 ? 'Likely unrecorded sales' : periodBankVariance < 0 ? 'Shortfall / undeposited' : 'Balanced'}</td></tr>`
+    : '';
 
   return `
     ${heading('Financial Reports', 'Visual financial summaries with weekly, monthly, and annual reporting periods.', `<button class="button" data-action="export-financial-report">↓ Export ${periodLabel.toLowerCase()} report</button>`)}
@@ -10820,7 +11145,7 @@ function renderReports() {
     <section class="metric-grid report-metrics">${metric('Sales revenue', money(data.salesTotal), '↗', `${periodLabel} · ${data.sales.length} transactions`)}${metric('Operating expenses', money(data.expensesTotal), '🧾', `${periodLabel} · ${data.expenses.length} recorded`)}${metric('Net profit', `${data.netProfit < 0 ? '− ' : ''}${money(Math.abs(data.netProfit))}`, '◈', `Gross profit less expenses · ${periodLabel}`, data.netProfit < 0 ? 'down' : 'up')}${metric('Net cash movement', `${data.netCollected < 0 ? '− ' : ''}${money(Math.abs(data.netCollected))}`, '⇄', `Collected less suppliers & expenses`, data.netCollected < 0 ? 'down' : 'up')}</section>
     <section class="panel financial-chart-panel"><div class="panel-header"><div><h2 class="panel-title">Sales and purchases</h2><p class="panel-subtitle">${esc(periodLabel)} comparison by ${reportPeriod === 'weekly' ? 'day' : reportPeriod === 'annual' ? 'month' : 'week'}.</p></div><div class="report-chart-legend"><span><i style="background:#087f9d"></i>Sales</span><span><i style="background:#ff8c42"></i>Purchases</span></div></div>${renderFinancialBarChart(data)}</section>
     <section class="report-pie-grid">${reportPieCard('Sales by payment method', `${periodLabel} sales value`, [...paymentGroups], 'Sales')}${reportPieCard('Revenue, purchases & expenses', `${periodLabel} transaction mix`, revenueMix, 'Total value')}</section>
-    <section class="table-panel financial-summary-table"><div class="table-heading"><div><h2>Financial summary</h2><p class="panel-subtitle">${esc(data.label)} and current account balances.</p></div></div><div class="table-scroll"><table class="data-table"><thead><tr><th>Measure</th><th>Amount</th><th>Basis</th></tr></thead><tbody><tr><td><strong>Sales revenue</strong></td><td>${money(data.salesTotal)}</td><td>${periodLabel} transactions</td></tr><tr><td><strong>Cost of goods sold (COGS)</strong></td><td>${money(data.cogsTotal)}</td><td>${periodLabel} cost at sale</td></tr><tr><td><strong>Gross profit</strong></td><td>${money(data.grossProfit)}</td><td>Revenue less COGS</td></tr><tr><td><strong>Operating expenses</strong></td><td>${money(data.expensesTotal)}</td><td>${periodLabel} recorded expenses (${data.expenses.length})</td></tr><tr><td><strong>Net profit</strong></td><td><strong>${data.netProfit < 0 ? '− ' : ''}${money(Math.abs(data.netProfit))}</strong></td><td>Gross profit less operating expenses</td></tr><tr><td><strong>Customer payments collected</strong></td><td>${money(data.collected)}</td><td>${periodLabel} receipts</td></tr><tr><td><strong>Purchases ordered</strong></td><td>${money(data.purchaseTotal)}</td><td>${periodLabel} purchase orders</td></tr><tr><td><strong>Supplier payments made</strong></td><td>${money(data.supplierPaid)}</td><td>${periodLabel} supplier outflows</td></tr><tr><td><strong>Operating expenses paid</strong></td><td>${money(data.expensesPaid)}</td><td>${periodLabel} paid expense outflows</td></tr><tr><td><strong>Net cash movement</strong></td><td><strong>${data.netCollected < 0 ? '− ' : ''}${money(Math.abs(data.netCollected))}</strong></td><td>Receipts less supplier &amp; expense payouts</td></tr><tr><td><strong>Customer receivables</strong></td><td>${money(receivable)}</td><td>Current open balance</td></tr><tr><td><strong>Supplier payables</strong></td><td>${money(payable)}</td><td>Current open balance</td></tr></tbody></table></div></section>
+    <section class="table-panel financial-summary-table"><div class="table-heading"><div><h2>Financial summary</h2><p class="panel-subtitle">${esc(data.label)} and current account balances.</p></div></div><div class="table-scroll"><table class="data-table"><thead><tr><th>Measure</th><th>Amount</th><th>Basis</th></tr></thead><tbody><tr><td><strong>Sales revenue</strong></td><td>${money(data.salesTotal)}</td><td>${periodLabel} transactions</td></tr>${bankOverviewRows}<tr><td><strong>Cost of goods sold (COGS)</strong></td><td>${money(data.cogsTotal)}</td><td>${periodLabel} cost at sale</td></tr><tr><td><strong>Gross profit</strong></td><td>${money(data.grossProfit)}</td><td>Revenue less COGS</td></tr><tr><td><strong>Operating expenses</strong></td><td>${money(data.expensesTotal)}</td><td>${periodLabel} recorded expenses (${data.expenses.length})</td></tr><tr><td><strong>Net profit</strong></td><td><strong>${data.netProfit < 0 ? '− ' : ''}${money(Math.abs(data.netProfit))}</strong></td><td>Gross profit less operating expenses</td></tr><tr><td><strong>Customer payments collected</strong></td><td>${money(data.collected)}</td><td>${periodLabel} receipts</td></tr><tr><td><strong>Purchases ordered</strong></td><td>${money(data.purchaseTotal)}</td><td>${periodLabel} purchase orders</td></tr><tr><td><strong>Supplier payments made</strong></td><td>${money(data.supplierPaid)}</td><td>${periodLabel} supplier outflows</td></tr><tr><td><strong>Operating expenses paid</strong></td><td>${money(data.expensesPaid)}</td><td>${periodLabel} paid expense outflows</td></tr><tr><td><strong>Net cash movement</strong></td><td><strong>${data.netCollected < 0 ? '− ' : ''}${money(Math.abs(data.netCollected))}</strong></td><td>Receipts less supplier &amp; expense payouts</td></tr><tr><td><strong>Customer receivables</strong></td><td>${money(receivable)}</td><td>Current open balance</td></tr><tr><td><strong>Supplier payables</strong></td><td>${money(payable)}</td><td>Current open balance</td></tr></tbody></table></div></section>
     <div class="report-cards"><article class="report-card"><h3>Inventory Valuation</h3><p>Current on-hand stock valuation at cost.</p><button class="button" data-action="export-inventory">Export Inventory CSV</button></article><article class="report-card"><h3>General Activity Ledger</h3><p>Complete customer and supplier account transactions.</p><button class="button" data-action="export-ledger">Export Ledger CSV</button></article></div>
   `;
 }
@@ -13223,6 +13548,46 @@ async function handleDialogSubmit(form) {
     recordActivity('Account profile and credentials updated', user.name, user.id);
     saveState(); document.getElementById('app-modal').close(); render(); toast('Account profile updated'); return;
   }
+  if (kind === 'save-bank-deposit') {
+    const depDate = String(val('bank-deposit-date') || today()).slice(0, 10);
+    const amount = Number(val('bank-deposit-amount'));
+    const note = String(val('bank-deposit-note') || '').trim();
+    if (!Number.isFinite(amount) || amount < 0) {
+      toast('Enter a valid amount sent to the bank');
+      return;
+    }
+    if (!Array.isArray(state.bankDeposits)) state.bankDeposits = [];
+    const existingId = form.dataset.recordId || '';
+    const existing = existingId ? state.bankDeposits.find(d => d.id === existingId) : null;
+    const actor = currentWorkspaceUser();
+    const nowIso = new Date().toISOString();
+
+    if (existing) {
+      existing.date = depDate;
+      existing.amount = amount;
+      existing.note = note;
+      existing.updatedAt = nowIso;
+      existing.updatedBy = actor.name || 'User';
+      recordActivity('Bank deposit updated', `${dateLabel(depDate)} · ${money(amount)}${note ? ` · ${note}` : ''}`, existing.id);
+    } else {
+      const rec = {
+        id: idFor('BNK', state.bankDeposits),
+        date: depDate,
+        amount,
+        note,
+        createdAt: nowIso,
+        createdBy: actor.name || 'User',
+        createdById: actor.id || ''
+      };
+      state.bankDeposits.unshift(rec);
+      recordActivity('Daily bank deposit recorded', `${dateLabel(depDate)} · ${money(amount)}${note ? ` · ${note}` : ''}`, rec.id);
+    }
+    saveState();
+    document.getElementById('app-modal')?.close();
+    render();
+    toast(`✓ Saved ${money(amount)} sent to bank for ${dateLabel(depDate)}`);
+    return;
+  }
   if (kind === 'save-grn') {
     const purchase = (state.purchases || []).find(p => p.id === form.dataset.recordId);
     if (!purchase) { toast('Purchase order not found'); return; }
@@ -14296,6 +14661,29 @@ function handleAction(button) {
       render();
       break;
     }
+    case 'record-bank-deposit': {
+      openBankDepositDialog({ date: button.dataset.date || today() });
+      break;
+    }
+    case 'edit-bank-deposit': {
+      openBankDepositDialog({ existingId: button.dataset.id || id });
+      break;
+    }
+    case 'delete-bank-deposit': {
+      const depId = button.dataset.id || id;
+      const dep = (state.bankDeposits || []).find(d => d.id === depId);
+      if (!dep) break;
+      state.bankDeposits = (state.bankDeposits || []).filter(d => d.id !== depId);
+      recordActivity('Bank deposit deleted', `${dateLabel(dep.date)} · ${money(dep.amount)}`, depId);
+      saveState();
+      const targetDate = dep.date;
+      if (document.getElementById('app-modal')?.open) {
+        openBankDepositDialog({ date: targetDate });
+      }
+      render();
+      toast('Bank deposit entry removed');
+      break;
+    }
     case 'view-stocktake-session': {
       viewStocktakeSession(button.dataset.id || id);
       break;
@@ -14728,10 +15116,17 @@ function handleAction(button) {
       const receivables = accountOutstandingTotal('Customer');
       const payables = accountOutstandingTotal('Supplier');
       const methodTotals = new Map(); report.sales.forEach(sale => { const method = sale.method || 'Other'; methodTotals.set(method, (methodTotals.get(method) || 0) + (Number(sale.total) || 0)); });
+      const reportBanked = (state.bankDeposits || [])
+        .filter(d => d && String(d.date || '').slice(0, 10) >= report.start && String(d.date || '').slice(0, 10) <= report.end)
+        .reduce((s, d) => s + (Number(d.amount) || 0), 0);
       downloadCSV(`tide-financial-${reportPeriod}-${today()}.csv`, [
         ['Report', report.label], ['From', report.start], ['To', report.end], [],
         ['Measure', 'Amount TZS'],
         ['Sales revenue', report.salesTotal],
+        ...(shouldShowBankDeposits() || reportBanked > 0 ? [
+          ['Amount sent to bank', reportBanked],
+          ['Bank vs recorded sales variance', reportBanked - report.salesTotal]
+        ] : []),
         ['Cost of goods sold (COGS)', report.cogsTotal],
         ['Gross profit', report.grossProfit],
         ['Operating expenses', report.expensesTotal],
@@ -14876,6 +15271,25 @@ function handleAction(button) {
         ...rows
       ]);
       toast('Product purchases report exported to CSV');
+      break;
+    }
+    case 'export-bank-report': {
+      const rows = buildBankDepositComparisonRows();
+      downloadCSV(`tide-bank-reconciliation-${today()}.csv`, [
+        ['Date', 'Orders Count', 'Recorded Sales TZS', 'Amount Sent to Bank TZS', 'Difference (Banked - Sales) TZS', 'Status', 'Entries', 'Notes', 'Logged By'],
+        ...rows.map(r => [
+          r.date,
+          r.orderCount,
+          r.recordedSales,
+          r.banked,
+          r.deposits.length ? r.difference : '',
+          !r.deposits.length ? 'Not logged' : r.difference > 0 ? 'Unrecorded excess' : r.difference < 0 ? 'Shortfall' : 'Balanced',
+          r.deposits.length,
+          r.deposits.map(d => d.note).filter(Boolean).join('; '),
+          [...new Set(r.deposits.map(d => d.createdBy).filter(Boolean))].join(', ')
+        ])
+      ]);
+      toast('Bank reconciliation report exported to CSV');
       break;
     }
     case 'export-payment-report': {
@@ -15627,6 +16041,14 @@ document.addEventListener('input', event => {
       }
     }, delay);
   }
+  if (event.target.id === 'bank-deposit-amount' || event.target.id === 'bank-deposit-date') {
+    const pv = document.getElementById('bank-deposit-preview');
+    if (pv) {
+      const dt = document.getElementById('bank-deposit-date')?.value || today();
+      const amt = document.getElementById('bank-deposit-amount')?.value || 0;
+      pv.innerHTML = renderBankDepositPreviewHtml(dt, amt, pv.dataset.excludeId || '');
+    }
+  }
   if (event.target.id === 'pos-search') {
     const term = event.target.value || '';
     const clearBtn = document.getElementById('pos-search-clear');
@@ -15830,6 +16252,13 @@ document.addEventListener('change', event => {
         paidInput.value = '0';
         transactionLineTotals('order');
       }
+    }
+  }
+  if (event.target.id === 'bank-deposit-date') {
+    const pv = document.getElementById('bank-deposit-preview');
+    if (pv) {
+      const amt = document.getElementById('bank-deposit-amount')?.value || 0;
+      pv.innerHTML = renderBankDepositPreviewHtml(event.target.value || today(), amt, pv.dataset.excludeId || '');
     }
   }
   if (event.target.id === 'dashboard-range') {

@@ -17866,3 +17866,132 @@ tr.row-revoked td strong {
     flex-wrap: wrap;
   }
 }
+
+/* =========================================================================
+   DAILY AMOUNT SENT TO BANK & RECONCILIATION (Retail & Hybrid, v242)
+   ========================================================================= */
+.summary-mini.is-clickable {
+  cursor: pointer;
+  transition: border-color 0.14s ease, transform 0.12s ease;
+}
+
+.summary-mini.is-clickable:hover {
+  border-color: var(--brand-secondary, #ff6a00);
+  transform: translateY(-1px);
+}
+
+.bank-mini-sub {
+  display: block;
+  margin-top: 2px;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--muted, #64748b);
+}
+
+.bank-mini-sub.is-excess { color: #b45309; }
+.bank-mini-sub.is-short { color: #dc2626; }
+.bank-mini-sub.is-balanced { color: #059669; }
+
+:root[data-theme="dark"] .bank-mini-sub.is-excess { color: #fbbf24; }
+:root[data-theme="dark"] .bank-mini-sub.is-short { color: #f87171; }
+:root[data-theme="dark"] .bank-mini-sub.is-balanced { color: #34d399; }
+
+.bank-diff-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2.5px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.bank-diff-pill.is-pending { background: rgba(100, 116, 139, 0.14); color: #475569; }
+.bank-diff-pill.is-balanced { background: rgba(16, 185, 129, 0.15); color: #047857; }
+.bank-diff-pill.is-excess { background: rgba(245, 158, 11, 0.18); color: #b45309; }
+.bank-diff-pill.is-short { background: rgba(239, 68, 68, 0.15); color: #b91c1c; }
+
+:root[data-theme="dark"] .bank-diff-pill.is-pending { color: #cbd5e1; }
+:root[data-theme="dark"] .bank-diff-pill.is-balanced { color: #6ee7b7; }
+:root[data-theme="dark"] .bank-diff-pill.is-excess { color: #fcd34d; }
+:root[data-theme="dark"] .bank-diff-pill.is-short { color: #fca5a5; }
+
+.bank-deposit-preview {
+  margin-top: 12px;
+  padding: 11px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line, #cbd8e6);
+  background: var(--bg-subtle, #f8fafc);
+}
+
+:root[data-theme="dark"] .bank-deposit-preview {
+  background: #1d272d;
+  border-color: #32444f;
+}
+
+.bank-preview-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.bank-preview-grid small {
+  display: block;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: var(--muted, #64748b);
+}
+
+.bank-preview-grid strong {
+  display: block;
+  margin-top: 2px;
+  font-size: 13.5px;
+  color: var(--ink, #0a1e36);
+}
+
+.bank-preview-diff {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line, #cbd8e6);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.bank-preview-diff.is-excess { color: #b45309; }
+.bank-preview-diff.is-short { color: #dc2626; }
+.bank-preview-diff.is-balanced { color: #059669; }
+
+:root[data-theme="dark"] .bank-preview-diff.is-excess { color: #fcd34d; }
+:root[data-theme="dark"] .bank-preview-diff.is-short { color: #fca5a5; }
+:root[data-theme="dark"] .bank-preview-diff.is-balanced { color: #6ee7b7; }
+
+.bank-entries-mini {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.bank-entry-mini-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line, #dbe4ee);
+  background: var(--white, #ffffff);
+  font-size: 12px;
+}
+
+:root[data-theme="dark"] .bank-entry-mini-row {
+  background: #141c21;
+  border-color: #344752;
+}
+
+@media (max-width: 760px) {
+  .bank-preview-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

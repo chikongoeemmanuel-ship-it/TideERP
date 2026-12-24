@@ -163,7 +163,7 @@ function sanitizeState(restored, initialState) {
   const clean = { ...structuredClone(initialState), ...restored };
   const arrayKeys = [
     'products', 'customers', 'suppliers', 'orders', 'sales',
-    'returns', 'purchaseReturns', 'purchases', 'grns', 'expenses', 'entries', 'queue',
+    'returns', 'purchaseReturns', 'purchases', 'grns', 'bankDeposits', 'expenses', 'entries', 'queue',
     'stockMovements', 'stocktakes', 'stockTransfers', 'notices', 'users', 'productCategories', 'measurementUnits',
     'productPackages', 'trashBin', 'activityLog', 'branches'
   ];
@@ -259,7 +259,7 @@ const SHARED_MODULE_DEFS = {
 // for 100% backwards compatibility while every secondary branch has its own subcollection)
 const BRANCH_MODULE_DEFS = {
   parties: ['customers', 'suppliers'],
-  sales: ['orders', 'sales', 'returns'],
+  sales: ['orders', 'sales', 'returns', 'bankDeposits'],
   purchases: ['purchases', 'purchaseReturns', 'grns'],
   expenses: ['expenses'],
   accounting: ['entries'],
