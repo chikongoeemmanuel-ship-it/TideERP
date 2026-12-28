@@ -523,7 +523,7 @@ function canPerformAction(action, element = null) {
     case 'reset-brand-colors': case 'pick-brand-swatch': case 'apply-theme-preset': case 'save-brand-colors-now': return user.isBootstrap || isAdministratorUser(user);
     case 'approve-notice': case 'reject-notice': case 'pin-notice': case 'edit-notice': return user.isBootstrap || isAdministratorUser(user);
     case 'delete-notice': return true; // Handler checks Admin or own pending notice
-    case 'clear-trash': case 'restore-trash': return user.isBootstrap || (isAdministratorUser(user) && require('settings', 'edit-company'));
+    case 'clear-trash': case 'delete-trash-item': case 'restore-trash': return user.isBootstrap || (isAdministratorUser(user) && require('settings', 'edit-company'));
     case 'new-user': return user.isBootstrap || (isAdministratorUser(user) && require('users', 'add'));
     case 'edit-user': return user.isBootstrap || (isAdministratorUser(user) && require('users', 'edit'));
     case 'set-user-credentials': return user.isBootstrap || (isAdministratorUser(user) && require('users', 'edit'));
@@ -4171,7 +4171,7 @@ function handleFilesSelected(files, onFileLoaded) {
   });
 }
 
-function openDeleteChoice(button, title, details, keepLabel = 'Delete, keep records', eraseLabel = 'Delete everything') {
+function openDeleteChoice(button, title, details) {
   const modal = document.getElementById('app-modal');
   const form = document.getElementById('modal-content');
   if (!modal || !form) return;
@@ -4179,7 +4179,7 @@ function openDeleteChoice(button, title, details, keepLabel = 'Delete, keep reco
   const copied = attrs.filter(name => button.hasAttribute(name)).map(name => `${name}="${esc(button.getAttribute(name))}"`).join(' ');
   delete form.dataset.dialogKind;
   delete form.dataset.recordId;
-  form.innerHTML = `<div class="modal-head"><div><h2>${esc(title)}</h2><p>${esc(details)}</p></div><button type="button" class="modal-close" data-action="close-modal" aria-label="Close dialog">×</button></div><div class="delete-choice-note">Choose whether the related records stay available or are permanently erased. This cannot be undone.</div><div class="modal-actions"><button type="button" class="button" data-action="close-modal">Cancel</button><button type="button" class="button" ${copied} data-delete-mode="keep-history">${esc(keepLabel)}</button><button type="button" class="button danger-action" ${copied} data-delete-mode="erase-all">${esc(eraseLabel)}</button></div>`;
+  form.innerHTML = `<div class="modal-head"><div><h2>${esc(title)}</h2><p>${esc(details)}</p></div><button type="button" class="modal-close" data-action="close-modal" aria-label="Close dialog">×</button></div><div class="delete-choice-note">Deleted records are moved to the <strong>Trash bin</strong> in Settings. Only an authorized administrator can permanently delete or restore items from the Trash bin.</div><div class="modal-actions"><button type="button" class="button" data-action="close-modal">Cancel</button><button type="button" class="button danger-action" ${copied} data-delete-mode="keep-history">Delete &amp; move to Trash</button></div>`;
   modal.showModal();
 }
 
@@ -8797,13 +8797,11 @@ function deleteProduct(id, button = null) {
       const orders = state.orders.filter(order => (order.items || []).some(line => line.productId === id)).length;
       const sales = state.sales.filter(sale => (sale.items || []).some(line => line.productId === id)).length;
       const purchases = state.purchases.filter(purchase => (purchase.lines || []).some(line => line.productId === id)).length;
-      openDeleteChoice(button, `Delete product ${product.name}?`, `Keep its history (${orders} sales orders, ${sales} sales records, ${purchases} purchase orders), or permanently erase every linked transaction and its account impact.`, 'Delete product, keep history', 'Erase related transactions');
+      openDeleteChoice(button, `Delete product ${product.name}?`, `This product will be moved to the Trash bin. Its linked history (${orders} sales orders, ${sales} sales records, ${purchases} purchase orders) will be preserved.`);
     }
     return;
   }
-  const mode = button.dataset.deleteMode;
   document.getElementById('app-modal')?.close();
-  const affectedProducts = mode === 'erase-all' ? eraseProductHistory(id) : [];
   for (const record of [...state.orders, ...state.sales]) {
     for (const line of record.items || []) {
       if (line.productId === id && !line.product && !line.productName) line.product = product.name;
@@ -8814,17 +8812,17 @@ function deleteProduct(id, button = null) {
       if (line.productId === id && !line.product && !line.productName) line.product = product.name;
     }
   }
+  if (typeof archiveToTrashBin === 'function') {
+    archiveToTrashBin(state, 'Product', product, `${product.name} (${product.sku || product.id})`, currentWorkspaceUser().name);
+  }
   state.products = state.products.filter(p => p.id !== id);
   if (typeof window.TideFirebase?.deleteProduct === 'function') {
     window.TideFirebase.deleteProduct(product);
   }
-  if (mode === 'erase-all') state.activityLog = (state.activityLog || []).filter(item => item.reference !== id && !String(item.details || '').includes(product.name));
-  recordActivity('Product deleted', mode === 'erase-all' ? `${product.name} · related records erased` : `${product.name} · previous records retained`, id);
+  recordActivity('Product deleted', `${product.name} · moved to Trash bin`, id);
   saveState();
-  const survivingAffected = affectedProducts.filter(p => p && p.id !== id);
-  if (survivingAffected.length) syncProductsBatchToCloud(survivingAffected);
   render();
-  toast(mode === 'erase-all' ? 'Product and related transactions permanently erased' : 'Product deleted from the catalog; previous records were kept');
+  toast('Product moved to Trash bin');
 }
 
 function eraseProductHistory(productId) {
@@ -9605,7 +9603,7 @@ function renderParties(type) {
               ${canHistory ? `<button data-action="view-party-orders" data-party-type="${partyType}" data-party-name="${esc(item.name)}">Past purchase orders</button>` : ''}
               <button data-action="record-payment" data-party-type="${partyType}" data-party-name="${esc(item.name)}">Record payment</button>
               ${canActivate ? `<button data-action="toggle-party" data-party-type="${partyType}" data-party-name="${esc(item.name)}">${item.status === 'Inactive' ? 'Activate' : 'Deactivate'}</button>` : ''}
-              ${isWorkspaceAdministrator() ? `<span class="menu-divider"></span><button class="danger-action" data-action="delete-party" data-party-type="${partyType}" data-party-name="${esc(item.name)}">Delete permanently</button>` : ''}
+              ${isWorkspaceAdministrator() ? `<span class="menu-divider"></span><button class="danger-action" data-action="delete-party" data-party-type="${partyType}" data-party-name="${esc(item.name)}">Delete</button>` : ''}
             </div>
           </details>
         </td>
@@ -9653,7 +9651,7 @@ function renderParties(type) {
             ${canHistory ? `<button data-action="view-party-orders" data-party-type="${partyType}" data-party-name="${esc(item.name)}">Past orders</button>` : ''}
             <button data-action="record-payment" data-party-type="${partyType}" data-party-name="${esc(item.name)}">Record payment</button>
             ${canActivate ? `<button data-action="toggle-party" data-party-type="${partyType}" data-party-name="${esc(item.name)}">${item.status === 'Inactive' ? 'Activate' : 'Deactivate'}</button>` : ''}
-            ${isWorkspaceAdministrator() ? `<span class="menu-divider"></span><button class="danger-action" data-action="delete-party" data-party-type="${partyType}" data-party-name="${esc(item.name)}">Delete permanently</button>` : ''}
+            ${isWorkspaceAdministrator() ? `<span class="menu-divider"></span><button class="danger-action" data-action="delete-party" data-party-type="${partyType}" data-party-name="${esc(item.name)}">Delete</button>` : ''}
           </div>
         </details>
       </td>
@@ -11230,7 +11228,12 @@ function renderSettings() {
       <td>${dateLabel(item.deletedAt?.slice(0, 10))}</td>
       <td>${esc(item.deletedBy || '—')}</td>
       <td><details><summary>View data</summary><pre class="trash-record">${esc(JSON.stringify(item.data, null, 2))}</pre></details></td>
-      <td><button type="button" class="button small restore-action" data-action="restore-trash" data-id="${esc(item.id)}" title="Restore to active records">↺ Restore</button></td>
+      <td>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button type="button" class="button small restore-action" data-action="restore-trash" data-id="${esc(item.id)}" title="Restore to active records">↺ Restore</button>
+          ${isWorkspaceAdministrator() ? `<button type="button" class="button small danger-action" data-action="delete-trash-item" data-id="${esc(item.id)}" title="Permanently delete this record">Delete permanently</button>` : ''}
+        </div>
+      </td>
     </tr>
   `).join('') || emptyRow(6, 'Trash bin is empty');
 
@@ -11503,8 +11506,8 @@ function renderSettings() {
 
     <section class="table-panel trash-panel" style="margin-top:20px">
       <div class="table-heading">
-        <div><h2>Trash bin (Soft Deletes &amp; Recovery)</h2><p class="panel-subtitle">Restore accidentally deleted items directly back into active workflows.</p></div>
-        ${isWorkspaceAdministrator() ? '<button class="button danger-action" data-action="clear-trash">Clear trash bin</button>' : ''}
+        <div><h2>Trash bin (Soft Deletes &amp; Recovery)</h2><p class="panel-subtitle">All deleted records are stored here. Only authorized administrators can restore or permanently delete them.</p></div>
+        ${isWorkspaceAdministrator() && trash.length ? '<button class="button danger-action" data-action="clear-trash">Clear trash bin</button>' : ''}
       </div>
       <div class="table-scroll">
         <table class="data-table">
@@ -14058,17 +14061,17 @@ function handleAction(button) {
       const exp = (state.expenses || []).find(e => e.id === id);
       if (!exp) break;
       if (!button.dataset.deleteMode) {
-        openDeleteChoice(button, `Delete expense ${exp.id}?`, `${exp.forWhom} — ${exp.purpose} (${money(exp.amount)}). Move to Trash or permanently erase it.`, 'Move to Trash', 'Erase permanently');
+        openDeleteChoice(button, `Delete expense ${exp.id}?`, `${exp.forWhom} — ${exp.purpose} (${money(exp.amount)}). This expense will be moved to the Trash bin.`);
         break;
       }
-      if (button.dataset.deleteMode === 'keep-history' && typeof archiveToTrashBin === 'function') {
-        archiveToTrashBin(state, 'Expense', { expense: exp }, exp.id, currentWorkspaceUser().name);
+      if (typeof archiveToTrashBin === 'function') {
+        archiveToTrashBin(state, 'Expense', { expense: exp }, `${exp.id} — ${exp.forWhom}`, currentWorkspaceUser().name);
       }
       state.expenses = (state.expenses || []).filter(e => e.id !== id);
-      recordActivity('Expense deleted', `${exp.forWhom} · ${exp.purpose} · ${money(exp.amount)}`, id);
+      recordActivity('Expense deleted', `${exp.forWhom} · ${exp.purpose} · ${money(exp.amount)} · moved to Trash bin`, id);
       saveState();
       render();
-      toast(button.dataset.deleteMode === 'keep-history' ? 'Expense moved to Trash' : 'Expense permanently deleted');
+      toast('Expense moved to Trash bin');
       break;
     }
     case 'export-expenses': {
@@ -14105,12 +14108,14 @@ function handleAction(button) {
       const details = partyType === 'Customer'
         ? `${linkedOrders.length} sales orders, ${linkedSales.length} invoices, ${linkedReturns.length} returns and ${linkedLedger} account entries`
         : `${linkedPurchases.length} purchase orders, ${linkedReturns.length} returns and ${linkedLedger} account entries`;
-      if (!button.dataset.deleteMode) { openDeleteChoice(button, `Delete ${partyType.toLowerCase()} ${partyName}?`, `Keep ${details} in history, or permanently erase them with the profile.`, 'Delete profile, keep history', 'Erase profile and history'); break; }
-      const affectedProducts = button.dataset.deleteMode === 'erase-all' ? erasePartyHistory(partyType, partyName) : [];
+      if (!button.dataset.deleteMode) { openDeleteChoice(button, `Delete ${partyType.toLowerCase()} ${partyName}?`, `This profile will be moved to the Trash bin while keeping ${details} in history.`); break; }
+      const partyRecord = partyList.find(item => item.name === partyName);
+      if (partyRecord && typeof archiveToTrashBin === 'function') {
+        archiveToTrashBin(state, partyType === 'Supplier' ? 'Supplier account' : 'Customer account', partyType === 'Supplier' ? { supplier: partyRecord } : { customer: partyRecord }, `${partyType}: ${partyName}`, currentWorkspaceUser().name);
+      }
       permanentlyDeleteParty(partyType, partyName);
       saveState();
-      if (affectedProducts.length) syncProductsBatchToCloud(affectedProducts);
-      render(); toast(button.dataset.deleteMode === 'erase-all' ? `${partyType} profile and linked records permanently erased` : `${partyType} profile deleted; linked transaction history retained`); break;
+      render(); toast(`${partyType} profile moved to Trash bin; linked transaction history retained`); break;
     }
     case 'view-customer-orders': openCustomerOrderHistory(button.dataset.partyName); break;
     case 'view-party-orders': openPartyOrderHistory(type, button.dataset.partyName); break;
@@ -14349,11 +14354,14 @@ function handleAction(button) {
       const user = currentWorkspaceUser();
       const canDelete = isWorkspaceAdministrator() || (notice.status === 'Pending' && notice.authorId === user.id);
       if (!canDelete) { toast('You do not have permission to delete this announcement'); break; }
+      if (typeof archiveToTrashBin === 'function') {
+        archiveToTrashBin(state, 'Notice', { notice }, `Notice: ${notice.title}`, user.name);
+      }
       state.notices = (state.notices || []).filter(n => n.id !== id);
-      recordActivity('Notice removed', notice.title, id);
+      recordActivity('Notice removed', `${notice.title} · moved to Trash bin`, id);
       saveState();
       render();
-      toast(notice.status === 'Pending' ? 'Notice withdrawn' : 'Announcement deleted');
+      toast(notice.status === 'Pending' ? 'Notice withdrawn and moved to Trash bin' : 'Announcement moved to Trash bin');
       break;
     }
     case 'test-notification-sound': {
@@ -14413,10 +14421,13 @@ function handleAction(button) {
       recordActivity(`User ${user.status.toLowerCase()}`, user.name, user.id); saveState(); render(); toast(`User ${user.status.toLowerCase()}`); break;
     }
     case 'delete-user': {
-      if (!isWorkspaceAdministrator()) { toast('Only an Owner / Administrator can permanently delete users'); break; }
+      if (!isWorkspaceAdministrator()) { toast('Only an Owner / Administrator can delete users'); break; }
       const user = state.users.find(item => item.id === id);
       if (!user || user.isBootstrap || isAdministratorUser(user)) { toast('Owner / Administrator accounts cannot be deleted'); break; }
-      if (!button.dataset.deleteMode) { openDeleteChoice(button, `Delete user ${user.name}?`, 'Keep the user’s activity and stock history, or erase the user account and its audit trail.', 'Delete user, keep records', 'Erase user and audit trail'); break; }
+      if (!button.dataset.deleteMode) { openDeleteChoice(button, `Delete user ${user.name}?`, 'This user account will be moved to the Trash bin while preserving their activity and stock history.'); break; }
+      if (typeof archiveToTrashBin === 'function') {
+        archiveToTrashBin(state, 'Workspace user', { user }, `User: ${user.name}`, currentWorkspaceUser().name);
+      }
       state.users = state.users.filter(item => item.id !== user.id);
       if (typeof removeAccountFromDirectory === 'function') removeAccountFromDirectory(user).catch(() => {});
       if (state.currentUserId === user.id) {
@@ -14426,11 +14437,8 @@ function handleAction(button) {
         state.currentUserId = (builtInOwner || nextAdmin || nextActive)?.id || '';
         if (state.currentUserId) { const nextUser = state.users.find(item => item.id === state.currentUserId); setSavedAuthSession({ id: nextUser.id, passwordHash: nextUser.passwordHash, workspaceId: getActiveWorkspaceId() }); } else clearSavedAuthSession();
       }
-      if (button.dataset.deleteMode === 'erase-all') {
-        state.activityLog = (state.activityLog || []).filter(item => item.actor !== user.name);
-        (state.stockMovements || []).forEach(m => { if (m.user === user.name) m.user = `${user.name} (deleted)`; });
-      } else recordActivity('User deleted', `${user.name} · existing records retained`, user.id);
-      saveState(); render(); toast(button.dataset.deleteMode === 'erase-all' ? `User ${user.name} and audit trail erased` : `User ${user.name} deleted; existing records were kept`); break;
+      recordActivity('User deleted', `${user.name} · moved to Trash bin`, user.id);
+      saveState(); render(); toast(`User ${user.name} moved to Trash bin`); break;
     }
     case 'new-branch': openBranchForm(); break;
     case 'edit-branch': {
@@ -14656,12 +14664,12 @@ function handleAction(button) {
       const order = state.orders.find(o => o.id === id); if (!order) break;
       const adminOverride = isWorkspaceAdministrator() && order.status !== 'Draft';
       if (order.status !== 'Draft' && !adminOverride) { toast('Only the Owner / Administrator can override deletion of a finalized order'); break; }
-      if (!button.dataset.deleteMode) { openDeleteChoice(button, `Delete sales order ${id}?`, adminOverride ? 'Choose whether to move the order bundle to Trash or permanently erase its invoice, account entries, returns, and stock impact.' : 'Choose whether to move the draft to Trash or permanently erase it.', 'Move bundle to Trash', 'Erase everything'); break; }
+      if (!button.dataset.deleteMode) { openDeleteChoice(button, `Delete sales order ${id}?`, adminOverride ? 'This finalized order bundle (invoice, account entries, returns) will be moved to the Trash bin and its stock restored.' : 'This draft order will be moved to the Trash bin.'); break; }
       const invoice = state.sales.find(sale => sale.id === order.invoiceId || sale.orderId === order.id);
       const returns = state.returns.filter(record => record.saleId === (order.invoiceId || order.id));
       const entryMatches = entry => ['order', 'order-payment', 'sales', 'sales-payment'].includes(entry.sourceType) && [order.id, order.invoiceId].includes(entry.sourceId);
       const accountEntries = state.entries.filter(entryMatches);
-      if (button.dataset.deleteMode === 'keep-history') archiveToTrashBin(state, order.source === 'POS' ? 'POS sale' : 'Sales order', { order, invoice, returns, accountEntries }, order.id, currentWorkspaceUser().name);
+      archiveToTrashBin(state, order.source === 'POS' ? 'POS sale' : 'Sales order', { order, invoice, returns, accountEntries }, order.id, currentWorkspaceUser().name);
       const changedProducts = [];
       if (adminOverride) {
         const restocked = new Map(); for (const ret of returns) if (ret.restocked) restocked.set(ret.productId, (restocked.get(ret.productId) || 0) + (Number(ret.qty) || 0));
@@ -14671,9 +14679,9 @@ function handleAction(button) {
       }
       removeAccountEntries(entryMatches); state.returns = state.returns.filter(record => !returns.some(ret => ret.id === record.id));
       if (!adminOverride && invoice) state.sales = state.sales.filter(sale => sale.id !== invoice.id);
-      state.orders = state.orders.filter(o => o.id !== id); recordActivity(adminOverride ? 'Finalized sales order deleted by administrator' : 'Draft sales order deleted', id, id); saveState();
+      state.orders = state.orders.filter(o => o.id !== id); recordActivity(adminOverride ? 'Finalized sales order deleted by administrator' : 'Draft sales order deleted', `${id} · moved to Trash bin`, id); saveState();
       if (changedProducts.length) syncProductsBatchToCloud(changedProducts);
-      render(); toast(button.dataset.deleteMode === 'keep-history' ? 'Order bundle moved to Trash' : adminOverride ? 'Finalized order and linked records erased' : 'Draft order permanently erased'); break;
+      render(); toast('Order bundle moved to Trash bin'); break;
     }
     case 'receive-purchase': {
       openGrnDialog(id);
@@ -14687,19 +14695,19 @@ function handleAction(button) {
       const purchase = state.purchases.find(p => p.id === id); if (!purchase) break;
       const adminOverride = isWorkspaceAdministrator() && purchase.status === 'Received';
       if (purchase.status === 'Received' && !adminOverride) { toast('Only the Owner / Administrator can override deletion of a received purchase'); break; }
-      if (!button.dataset.deleteMode) { openDeleteChoice(button, `Delete purchase ${id}?`, adminOverride ? 'Choose whether to move the purchase bundle to Trash or permanently erase its account entries, returns, and stock impact.' : 'Choose whether to move the purchase to Trash or permanently erase its account entries.', 'Move bundle to Trash', 'Erase everything'); break; }
+      if (!button.dataset.deleteMode) { openDeleteChoice(button, `Delete purchase ${id}?`, adminOverride ? 'This received purchase bundle (account entries, returns) will be moved to the Trash bin and its stock adjusted.' : 'This purchase order and its account entries will be moved to the Trash bin.'); break; }
       const returns = (state.purchaseReturns || []).filter(record => record.purchaseId === id || record.purchaseOrderId === id);
       const accountEntries = state.entries.filter(entry => ['purchase', 'purchase-payment'].includes(entry.sourceType) && entry.sourceId === id);
-      if (button.dataset.deleteMode === 'keep-history') archiveToTrashBin(state, 'Purchase order', { purchase, returns, accountEntries }, id, currentWorkspaceUser().name);
+      archiveToTrashBin(state, 'Purchase order', { purchase, returns, accountEntries }, id, currentWorkspaceUser().name);
       const changedProducts = [];
       if (adminOverride) {
         const returnedByProduct = new Map(); for (const ret of returns) returnedByProduct.set(ret.productId, (returnedByProduct.get(ret.productId) || 0) + (Number(ret.qty) || 0));
         for (const line of purchase.lines || []) { const product = state.products.find(p => p.id === line.productId); if (!product) continue; const before = product.stock, qty = Math.max(0, (Number(line.qty) || 0) - (returnedByProduct.get(line.productId) || 0)); if (!qty) continue; product.stock = Math.max(0, product.stock - qty); changedProducts.push(product); state.stockMovements.unshift({ id: idFor('STK', state.stockMovements), productId: product.id, product: product.name, date: today(), before, after: product.stock, delta: product.stock - before, reason: `Admin deleted received purchase ${id}`, user: currentWorkspaceUser().name }); }
       }
       removeAccountEntries(entry => ['purchase', 'purchase-payment'].includes(entry.sourceType) && entry.sourceId === id); state.purchaseReturns = (state.purchaseReturns || []).filter(record => !returns.some(ret => ret.id === record.id));
-      state.purchases = state.purchases.filter(p => p.id !== id); recordActivity(adminOverride ? 'Received purchase deleted by administrator' : 'Purchase order deleted', id, id); saveState();
+      state.purchases = state.purchases.filter(p => p.id !== id); recordActivity(adminOverride ? 'Received purchase deleted by administrator' : 'Purchase order deleted', `${id} · moved to Trash bin`, id); saveState();
       if (changedProducts.length) syncProductsBatchToCloud(changedProducts);
-      render(); toast(button.dataset.deleteMode === 'keep-history' ? 'Purchase bundle moved to Trash' : adminOverride ? 'Received purchase and linked records erased' : 'Purchase order permanently erased'); break;
+      render(); toast('Purchase bundle moved to Trash bin'); break;
     }
     case 'export-parties': {
       const list = type === 'Supplier' ? state.suppliers : state.customers;
@@ -14791,15 +14799,18 @@ function handleAction(button) {
       const depId = button.dataset.id || id;
       const dep = (state.bankDeposits || []).find(d => d.id === depId);
       if (!dep) break;
+      if (typeof archiveToTrashBin === 'function') {
+        archiveToTrashBin(state, 'Bank deposit', { deposit: dep }, `Bank deposit ${dateLabel(dep.date)} (${money(dep.amount)})`, currentWorkspaceUser().name);
+      }
       state.bankDeposits = (state.bankDeposits || []).filter(d => d.id !== depId);
-      recordActivity('Bank deposit deleted', `${dateLabel(dep.date)} · ${money(dep.amount)}`, depId);
+      recordActivity('Bank deposit deleted', `${dateLabel(dep.date)} · ${money(dep.amount)} · moved to Trash bin`, depId);
       saveState();
       const targetDate = dep.date;
       if (document.getElementById('app-modal')?.open) {
         openBankDepositDialog({ date: targetDate });
       }
       render();
-      toast('Bank deposit entry removed');
+      toast('Bank deposit entry moved to Trash bin');
       break;
     }
     case 'view-stocktake-session': {
@@ -14859,7 +14870,7 @@ function handleAction(button) {
       const sessionRef = button.dataset.id || id;
       const st = (state.stocktakes || []).find(s => s.id === sessionRef);
       if (!st) { toast('Stock take record not found'); break; }
-      if (!confirm(`Permanently delete stock take audit session ${st.id}?`)) break;
+      if (!confirm(`Delete stock take audit session ${st.id} and move it to the Trash bin?`)) break;
 
       let revertStock = false;
       if (st.status !== 'Revoked') {
@@ -15020,10 +15031,24 @@ function handleAction(button) {
       }
       break;
     }
+    case 'delete-trash-item': {
+      if (!isWorkspaceAdministrator()) { toast('Only an authorized administrator can permanently delete items from Trash'); return; }
+      const item = (state.trashBin || []).find(t => t.id === id);
+      if (!item) return;
+      if (!confirm(`Permanently delete "${item.summary}" from the Trash bin? This cannot be undone.`)) return;
+      state.trashBin = (state.trashBin || []).filter(t => t.id !== id);
+      recordActivity('Trash item permanently deleted', `${item.type}: ${item.summary}`, id);
+      saveState();
+      render();
+      toast('Record permanently deleted from Trash bin');
+      break;
+    }
     case 'clear-trash': {
       if (!isWorkspaceAdministrator()) { toast('Admin rights required to empty trash'); return; }
-      if (!confirm('Permanently remove all items in the Trash bin?')) return;
+      if (!confirm('Permanently remove all items in the Trash bin? This cannot be undone.')) return;
+      const count = (state.trashBin || []).length;
       state.trashBin = [];
+      recordActivity('Trash bin cleared', `${count} item(s) permanently deleted`);
       saveState();
       render();
       toast('Trash bin permanently cleared');
@@ -15107,11 +15132,9 @@ function handleAction(button) {
       if (!ids.length) break;
       if (!button.dataset.deleteMode) {
         openDeleteChoice(button, `Delete ${ids.length} product${ids.length !== 1 ? 's' : ''}?`,
-          'Keep sales and purchase history linked to these products, or permanently erase all linked transactions.',
-          'Delete products, keep history', 'Erase related transactions');
+          'Selected products will be moved to the Trash bin. All linked sales and purchase history will be preserved.');
         break;
       }
-      const bulkMode = button.dataset.deleteMode;
       const idSet = new Set(ids);
       const nameById = new Map();
       const toDelete = [];
@@ -15123,10 +15146,6 @@ function handleAction(button) {
       }
       if (!toDelete.length) { selectedProductIds.clear(); render(); break; }
 
-      const affectedProducts = [];
-      if (bulkMode === 'erase-all') {
-        for (const pid of idSet) affectedProducts.push(...eraseProductHistory(pid));
-      }
       for (const record of [...state.orders, ...state.sales]) {
         for (const line of record.items || []) {
           if (idSet.has(line.productId) && !line.product && !line.productName) {
@@ -15141,17 +15160,18 @@ function handleAction(button) {
           }
         }
       }
-      if (bulkMode === 'erase-all') {
-        state.activityLog = (state.activityLog || []).filter(item => !idSet.has(item.reference));
+
+      if (typeof archiveToTrashBin === 'function') {
+        for (const p of toDelete) {
+          archiveToTrashBin(state, 'Product', p, `${p.name} (${p.sku || p.id})`, currentWorkspaceUser().name);
+        }
       }
 
       // Remove all selected products in a single O(N) pass
       state.products = state.products.filter(p => !idSet.has(p.id));
-      recordActivity('Bulk product delete', `${toDelete.length} product${toDelete.length !== 1 ? 's' : ''} removed`);
+      recordActivity('Bulk product delete', `${toDelete.length} product${toDelete.length !== 1 ? 's' : ''} moved to Trash bin`);
       selectedProductIds.clear();
       saveState();
-      const survivingAffected = affectedProducts.filter(p => p && !idSet.has(p.id));
-      if (survivingAffected.length) syncProductsBatchToCloud(survivingAffected);
       render();
 
       if (typeof window.TideFirebase?.batchDeleteProducts === 'function') {
@@ -15164,16 +15184,14 @@ function handleAction(button) {
           if (res.failed > 0) {
             toast(`Deleted ${res.deleted}/${res.total} products (${res.failed} failed)`);
           } else {
-            toast(bulkMode === 'erase-all'
-              ? `✓ ${res.deleted} product${res.deleted !== 1 ? 's' : ''} and related transactions erased across all devices`
-              : `✓ ${res.deleted} product${res.deleted !== 1 ? 's' : ''} deleted across all devices; history retained`);
+            toast(`✓ ${res.deleted} product${res.deleted !== 1 ? 's' : ''} moved to Trash bin`);
           }
         }).catch(err => {
           console.error('Bulk cloud product delete error:', err);
-          toast('Products removed locally; cloud delete will retry when online');
+          toast('Products moved to Trash locally; cloud delete will retry when online');
         });
       } else {
-        toast(bulkMode === 'erase-all' ? `${toDelete.length} product${toDelete.length !== 1 ? 's' : ''} and related transactions erased` : `${toDelete.length} product${toDelete.length !== 1 ? 's' : ''} deleted; history retained`);
+        toast(`${toDelete.length} product${toDelete.length !== 1 ? 's' : ''} moved to Trash bin`);
       }
       break;
     }

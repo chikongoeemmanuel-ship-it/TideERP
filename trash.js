@@ -120,6 +120,36 @@ function restoreFromTrash(state, trashId) {
         break;
       }
 
+      case 'Supplier account': {
+        const supplier = data.supplier || data;
+        if (!Array.isArray(state.suppliers)) state.suppliers = [];
+        if (state.suppliers.some(s => s.id === supplier.id || s.name === supplier.name)) {
+          return { success: false, message: `Supplier ${supplier.name} already exists in active accounts` };
+        }
+        state.suppliers.unshift(supplier);
+        break;
+      }
+
+      case 'Notice': {
+        const notice = data.notice || data;
+        if (!Array.isArray(state.notices)) state.notices = [];
+        if (state.notices.some(n => n.id === notice.id)) {
+          return { success: false, message: `Notice ${notice.id} already exists` };
+        }
+        state.notices.unshift(notice);
+        break;
+      }
+
+      case 'Bank deposit': {
+        const dep = data.deposit || data;
+        if (!Array.isArray(state.bankDeposits)) state.bankDeposits = [];
+        if (state.bankDeposits.some(d => d.id === dep.id)) {
+          return { success: false, message: `Bank deposit ${dep.id} already exists` };
+        }
+        state.bankDeposits.unshift(dep);
+        break;
+      }
+
       case 'Workspace user': {
         const user = data.user || data;
         if (state.users.some(u => u.id === user.id || (u.email && u.email === user.email))) {
