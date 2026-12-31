@@ -475,7 +475,7 @@ function canPerformAction(action, element = null) {
     case 'adjust-stock': case 'bulk-stock-adjust': return require('inventory', 'adjust-stock');
     case 'new-stock-transfer': case 'add-transfer-line': case 'remove-transfer-line': return require('inventory', 'adjust-stock') || require('branches', 'manage');
     case 'bulk-stocktake': case 'open-stocktake': case 'finalize-stocktake': case 'resume-stocktake': case 'pause-stocktake': case 'discard-stocktake-draft':
-    case 'stocktake-add-all': case 'stocktake-clear-all': case 'stocktake-fill-current': case 'stocktake-pick-product': case 'stocktake-remove-item':
+    case 'stocktake-add-all': case 'stocktake-clear-all': case 'stocktake-fill-current': case 'stocktake-pick-product': case 'stocktake-remove-item': case 'stocktake-sort-alpha':
       return require('inventory', 'stocktake');
     case 'view-stocktake-session': return require('inventory', 'view');
     case 'revoke-stocktake-session': case 'edit-stocktake-session': case 'delete-stocktake-session':
@@ -7066,7 +7066,7 @@ function renderStocktakeRow(item) {
   const itemExpiry = item.expiryDate !== undefined ? item.expiryDate : (p.expiryDate || '');
 
   return `
-    <tr data-product-id="${esc(p.id)}" data-current-stock="${curStock}" data-product-unit="${esc(p.unit || '')}">
+    <tr data-product-id="${esc(p.id)}" data-product-name="${esc(p.name)}" data-product-category="${esc(p.category || '')}" data-current-stock="${curStock}" data-product-unit="${esc(p.unit || '')}">
       <td>
         <strong style="display:block;font-size:13px">${esc(p.name)}</strong>
         <small class="row-source">${esc(p.id)} · ${esc(p.category)}</small>
@@ -7355,7 +7355,83 @@ function stocktakeClearAllCounts() {
   toast('Cleared all counts');
 }
 
+let stocktakeSortDir = '';
+
+function stocktakeSortRows(forceDir = '') {
+  const tbody = document.getElementById('stocktake-table-body');
+  if (!tbody) return;
+  const nextDir = forceDir || (stocktakeSortDir === 'asc' ? 'desc' : 'asc');
+  stocktakeSortDir = nextDir;
+
+  const rows = Array.from(tbody.querySelectorAll('tr[data-product-id]'));
+  rows.sort((a, b) => {
+    const nameA = (a.dataset.productName || a.querySelector('strong')?.textContent || '').trim();
+    const nameB = (b.dataset.productName || b.querySelector('strong')?.textContent || '').trim();
+    const cmp = nameA.localeCompare(nameB, undefined, { sensitivity: 'base', numeric: true });
+    return nextDir === 'desc' ? -cmp : cmp;
+  });
+
+  const emptyRowEl = document.getElementById('stocktake-empty-row');
+  const noMatchEl = document.getElementById('stocktake-no-match-row');
+  const anchor = emptyRowEl || noMatchEl || null;
+  for (const row of rows) {
+    tbody.insertBefore(row, anchor);
+  }
+  if (noMatchEl) tbody.appendChild(noMatchEl);
+
+  const btn = document.getElementById('stocktake-sort-btn');
+  if (btn) {
+    btn.dataset.sortDir = nextDir;
+    btn.textContent = nextDir === 'asc' ? '↑ A–Z' : '↓ Z–A';
+    btn.classList.add('is-active');
+  }
+  const th = document.getElementById('stocktake-product-th');
+  if (th) {
+    th.textContent = nextDir === 'asc' ? 'Product ▲' : 'Product ▼';
+  }
+  autoSaveStocktakeDraft();
+}
+
+function stocktakeFilterSheet(rawTerm) {
+  const tbody = document.getElementById('stocktake-table-body');
+  if (!tbody) return;
+  const term = String(rawTerm ?? '').trim().toLowerCase();
+  const rows = Array.from(tbody.querySelectorAll('tr[data-product-id]'));
+  let visible = 0;
+
+  for (const row of rows) {
+    if (!term) {
+      row.hidden = false;
+      visible++;
+      continue;
+    }
+    const name = (row.dataset.productName || row.querySelector('strong')?.textContent || '').toLowerCase();
+    const id = (row.dataset.productId || '').toLowerCase();
+    const cat = (row.dataset.productCategory || '').toLowerCase();
+    const match = name.includes(term) || id.includes(term) || cat.includes(term);
+    row.hidden = !match;
+    if (match) visible++;
+  }
+
+  const matchEl = document.getElementById('st-stat-match');
+  if (matchEl) {
+    if (term && rows.length > 0) {
+      matchEl.hidden = false;
+      matchEl.textContent = `Showing ${visible} of ${rows.length}`;
+    } else {
+      matchEl.hidden = true;
+      matchEl.textContent = '';
+    }
+  }
+
+  const noMatchEl = document.getElementById('stocktake-no-match-row');
+  if (noMatchEl) {
+    noMatchEl.style.display = (term && rows.length > 0 && visible === 0) ? '' : 'none';
+  }
+}
+
 function openStocktakeDialog() {
+  stocktakeSortDir = '';
   if (!userHasPermission('inventory', 'stocktake')) {
     toast('You do not have permission to run stock take');
     return;
@@ -7402,20 +7478,27 @@ function openStocktakeDialog() {
     </div>
 
     <div class="stocktake-stats-bar">
-      <span>Products in sheet: <strong id="st-stat-total">${items.length}</strong></span>
-      <span>•</span>
-      <span>Counted: <strong id="st-stat-counted" style="color:#16a34a">0</strong></span>
-      <span>•</span>
-      <span>Remaining: <strong id="st-stat-uncounted" style="color:#d97706">0</strong></span>
-      <span>•</span>
-      <span>Net Variance: <strong id="st-stat-variance" style="font-weight:700">0 units</strong></span>
+      <div class="stocktake-stats-left">
+        <span>Products in sheet: <strong id="st-stat-total">${items.length}</strong></span>
+        <span>•</span>
+        <span>Counted: <strong id="st-stat-counted" style="color:#16a34a">0</strong></span>
+        <span>•</span>
+        <span>Remaining: <strong id="st-stat-uncounted" style="color:#d97706">0</strong></span>
+        <span>•</span>
+        <span>Net Variance: <strong id="st-stat-variance" style="font-weight:700">0 units</strong></span>
+      </div>
+      <div class="stocktake-sheet-controls">
+        <input type="search" id="stocktake-sheet-search" class="stocktake-sheet-search" placeholder="🔎 Filter in count…" aria-label="Search products inside this stock take" autocomplete="off">
+        <span id="st-stat-match" class="stocktake-match-count" hidden></span>
+        <button type="button" class="button small stocktake-sort-btn" id="stocktake-sort-btn" data-action="stocktake-sort-alpha" data-sort-dir="" title="Sort products in this count sheet alphabetically">⇅ A–Z</button>
+      </div>
     </div>
 
     <div class="stocktake-table-wrap">
       <table class="stocktake-table">
         <thead>
           <tr>
-            <th style="min-width:200px">Product</th>
+            <th id="stocktake-product-th" class="stocktake-th-sortable" data-action="stocktake-sort-alpha" title="Click to sort alphabetically (A–Z / Z–A)" style="min-width:200px">Product ⇅</th>
             <th style="min-width:110px">Current Stock</th>
             <th style="min-width:140px">Physical Count (New stock)</th>
             <th style="min-width:130px">Variance</th>
@@ -7430,6 +7513,11 @@ function openStocktakeDialog() {
               <div style="font-size:24px;margin-bottom:6px">▤</div>
               <strong>No products added to this stock take worksheet yet</strong>
               <p style="margin:4px 0 10px;font-size:12px">Use the search box above or click "＋ Add all active" to quickly populate the list.</p>
+            </td>
+          </tr>
+          <tr id="stocktake-no-match-row" style="display:none">
+            <td colspan="6" style="text-align:center;padding:20px 16px;color:var(--muted);font-size:12px">
+              No products in this count sheet match your filter.
             </td>
           </tr>
         </tbody>
@@ -14778,6 +14866,10 @@ function handleAction(button) {
       stocktakeClearAllCounts();
       break;
     }
+    case 'stocktake-sort-alpha': {
+      stocktakeSortRows();
+      break;
+    }
     case 'stocktake-pick-product': {
       stocktakeAddSingleProduct(button.dataset.id || button.closest('[data-id]')?.dataset.id);
       break;
@@ -16227,6 +16319,10 @@ document.addEventListener('input', event => {
       autoSaveStocktakeDraft();
     }
   }
+  if (event.target.id === 'stocktake-sheet-search') {
+    stocktakeFilterSheet(event.target.value);
+    return;
+  }
   if (event.target.id === 'stocktake-search-input') {
     handleStocktakeSearch(event.target.value);
   }
@@ -16529,7 +16625,10 @@ document.addEventListener('keydown', event => {
   }
   if (event.target?.classList?.contains('stocktake-qty-input') && event.key === 'Enter') {
     event.preventDefault();
-    const inputs = Array.from(document.querySelectorAll('.stocktake-qty-input'));
+    const inputs = Array.from(document.querySelectorAll('.stocktake-qty-input')).filter(inp => {
+      const tr = inp.closest('tr[data-product-id]');
+      return !tr || !tr.hidden;
+    });
     const idx = inputs.indexOf(event.target);
     if (idx !== -1 && idx < inputs.length - 1) {
       inputs[idx + 1].focus();

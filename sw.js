@@ -1,14 +1,14 @@
-const CACHE = 'tide-erp-v244';
+const CACHE = 'tide-erp-v245';
 const APP_SHELL_URL = './';
 const LOCAL_ASSETS = [
-  './app.css?v=173',
+  './app.css?v=174',
   './firebase.js?v=9',
   './db.js?v=123',
   './tax.js?v=94',
   './trash.js?v=98',
   './table-tools.js?v=6',
   './i18n.js?v=5',
-  './app.js?v=230',
+  './app.js?v=231',
   './manifest.webmanifest',
   './tide.svg',
   './icon-180.png',

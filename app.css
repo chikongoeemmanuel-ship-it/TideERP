@@ -10215,8 +10215,9 @@ button.hub-fin-card {
 
 .stocktake-stats-bar {
   display: flex;
-  gap: 16px;
+  gap: 12px;
   align-items: center;
+  justify-content: space-between;
   padding: 8px 14px;
   background: var(--canvas);
   border-radius: 8px;
@@ -10225,8 +10226,81 @@ button.hub-fin-card {
   flex-wrap: wrap;
 }
 
+.stocktake-stats-left {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.stocktake-sheet-controls {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+
+.stocktake-sheet-search {
+  width: 190px;
+  padding: 5px 10px;
+  font-size: 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--white, #ffffff);
+  color: var(--ink);
+}
+
+.stocktake-sheet-search:focus {
+  outline: none;
+  border-color: var(--accent, #087f9d);
+  box-shadow: 0 0 0 2px rgba(8, 127, 157, 0.16);
+}
+
+.stocktake-match-count {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.stocktake-sort-btn {
+  white-space: nowrap;
+}
+
+.stocktake-sort-btn.is-active {
+  border-color: var(--accent, #087f9d);
+  color: var(--accent, #087f9d);
+}
+
+.stocktake-th-sortable {
+  cursor: pointer;
+  user-select: none;
+}
+
+.stocktake-th-sortable:hover {
+  opacity: 0.88;
+}
+
 :root[data-theme="dark"] .stocktake-stats-bar {
   background: #1b2024;
+}
+
+:root[data-theme="dark"] .stocktake-sheet-search {
+  background: #141c21;
+  border-color: #344752;
+  color: #edf2f7;
+}
+
+@media (max-width: 760px) {
+  .stocktake-sheet-controls {
+    width: 100%;
+    margin-left: 0;
+  }
+  .stocktake-sheet-search {
+    flex: 1 1 160px;
+    width: auto;
+  }
 }
 
 .stocktake-table-wrap {
